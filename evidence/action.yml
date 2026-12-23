@@ -2,7 +2,7 @@ name: Evidence
 description: Checks and uploads what shows the claims of a pull request, which is test results, and pictures and logs named after a claim
 inputs:
   reports:
-    description: Folders with the JUnit reports this job writes anyway, with a space or a new line between them
+    description: Folders with the JUnit reports this job writes anyway, one on each line. * and ** work, as in **/build/test-results
     required: false
     default: ''
   folder:

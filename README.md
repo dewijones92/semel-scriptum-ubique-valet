@@ -223,7 +223,11 @@ Then:
           reports: app/build/test-results
 ```
 
-Gradle writes them by itself. Vitest does with `--reporter=default --reporter=junit --outputFile.junit=reports/unit.xml`.
+Patterns work too: `reports: '**/build/test-results'` finds that folder in every module. `*` is any part of one name, and `**` is any
+number of folders. Keep the quotes, because YAML reads a bare `*` as something else. For more than one, use `reports: |` with one on
+each line. `node_modules` and `.git` are never searched.
+
+Gradle writes the reports by itself. Vitest does with `--reporter=default --reporter=junit --outputFile.junit=reports/unit.xml`.
 
 **Pictures and logs** go in a folder called `evidence`, which is kept out of git. A JUnit report in there counts too.
 
