@@ -1,8 +1,12 @@
 name: Evidence
-description: Checks and uploads the files that show the claims of a pull request, one file for each claim, named after its id
+description: Checks and uploads what shows the claims of a pull request, which is test results, and pictures and logs named after a claim
 inputs:
+  reports:
+    description: Folders with the JUnit reports this job writes anyway, with a space or a new line between them
+    required: false
+    default: ''
   folder:
-    description: The folder that holds the files
+    description: The folder with pictures and logs, each named after the id of its claim
     required: false
     default: evidence
 runs:
@@ -13,12 +17,13 @@ runs:
       shell: bash
       env:
         EVIDENCE_FOLDER: ${{ inputs.folder }}
+        EVIDENCE_REPORTS: ${{ inputs.reports }}
       run: node "$GITHUB_ACTION_PATH/main.mjs"
     - name: Upload them
       if: steps.check.outputs.name
       uses: actions/upload-artifact@v7
       with:
         name: ${{ steps.check.outputs.name }}
-        path: ${{ inputs.folder }}
+        path: ${{ steps.check.outputs.folder }}
         if-no-files-found: error
         retention-days: ${{ steps.check.outputs.days }}

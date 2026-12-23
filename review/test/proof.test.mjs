@@ -7,7 +7,9 @@ const REPO = 'owner/repo';
 const HEAD = 'a'.repeat(40);
 const PNG = Buffer.from('89504e470d0a1a0a0001', 'hex');
 const badge = { id: 'badge-shows', kind: 'screenshot', text: 'The lock badge shows' };
-const locked = { id: 'stays-locked', kind: 'test', text: 'Swiping does nothing' };
+const locked = { id: 'stays-locked', kind: 'test', test: 'swiping while locked', text: 'Swiping does nothing' };
+const CASE = '<testcase classname="LockTest" name="swiping while locked"/>';
+const TESTS = Buffer.from(`<testsuite><testcase classname="LockTest" name="other"/>${CASE}</testsuite>`);
 
 function zip(files, { claimedSize } = {}) {
   const locals = [];
@@ -95,12 +97,18 @@ describe('the proof', () => {
   it('is the newest one, and may be spread over several runs', () => {
     const newer = Buffer.concat([PNG, Buffer.from('2')]);
     const { files, missing } = proof(
-      [run(1, { files: [['badge-shows.png', PNG], ['stays-locked.xml', Buffer.from('<testsuite/>')]] }), run(2, { files: [['badge-shows.png', newer]] })],
+      [run(1, { files: [['badge-shows.png', PNG], ['tests.xml', TESTS]] }), run(2, { files: [['badge-shows.png', newer]] })],
       [badge, locked],
     );
     expect(missing).toEqual([]);
     expect(files.map((file) => [file.name, file.artifact])).toEqual([['badge-shows.png', 20], ['stays-locked.xml', 10]]);
     expect(files[0].content).toEqual(newer);
+  });
+
+  it('of a test is its own result, out of every report of the job', () => {
+    expect(proof([run(1, { files: [['tests.xml', TESTS]] })], [locked]).files[0].content.toString()).toBe(`<testsuite>\n${CASE}\n</testsuite>\n`);
+    const elsewhere = [['stays-locked.xml', TESTS], ['reports/tests.xml', TESTS], ['tests.xml', Buffer.from('<testsuite><testcase name="other"/></testsuite>')]];
+    for (const file of elsewhere) expect(proof([run(1, { files: [file] })], [locked]).missing).toEqual([locked]);
   });
 
   it('is not taken from a run that is still going, which is named', () => {

@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { parseArgs } from 'node:util';
-import { namesFor } from '../lib/evidence.mjs';
+import { labelOf, wantedFor } from '../lib/evidence.mjs';
 import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, policy, problems, withoutMarkers } from '../lib/form.mjs';
 import { postOnce, readPullRequest } from '../lib/github.mjs';
 import { inCell, judge, plain, reviewedAsAsked, short } from '../lib/judge.mjs';
@@ -93,7 +93,7 @@ function prepareEvidence(repo, pr, claims, files, folder) {
   checkOut(repo, pr, folder);
   mkdirSync(join(folder, 'evidence'));
   for (const { name, content } of files) writeFileSync(join(folder, 'evidence', name), content);
-  const told = claims.map(({ id, kind, text }) => `## ${id} (${kind})\n\n${text}\n\nFile: evidence/${files.find((file) => file.id === id).name}`);
+  const told = claims.map((claim) => `## ${claim.id} (${labelOf(claim)})\n\n${claim.text}\n\nFile: evidence/${files.find((file) => file.id === claim.id).name}`);
   writeFileSync(join(folder, 'claims.md'), `# Claims about: ${pr.title}\n\n${told.join('\n\n')}\n`);
 }
 
@@ -188,10 +188,10 @@ function bodyWith(shown, form) {
 
 export function evidenceBody(record, claims, files) {
   const { name, effort } = policy.reviewers[record.reviewer.family];
-  const rows = claims.map(({ id, kind, text }) => {
-    const { proven, why } = record.form.claims.find((entry) => entry.id === id);
-    const file = files.find((one) => one.id === id);
-    return `| ${proven ? '✅' : '❌'} | \`${id}\` (${kind}): ${inCell(text)} | ${inCell(why)} [${file.name}](${file.url}) |`;
+  const rows = claims.map((claim) => {
+    const { proven, why } = record.form.claims.find((entry) => entry.id === claim.id);
+    const file = files.find((one) => one.id === claim.id);
+    return `| ${proven ? '✅' : '❌'} | \`${claim.id}\` (${inCell(labelOf(claim))}): ${inCell(claim.text)} | ${inCell(why)} [${file.name}](${file.url}) |`;
   });
   const shown = [`${EVIDENCE_HEADING}${name} (${effort}) judged ${short(record.commit)}`, ['| | Claim | What the file from CI shows |', '|---|---|---|', ...rows].join('\n')];
   return bodyWith(shown.join('\n\n'), encode(record, 'evidence'));
@@ -244,9 +244,9 @@ function proofFor(repo, pr, { claims, judged }) {
   if (judged && files.every((file) => judged.record.artifacts.includes(file.artifact)))
     return { wait: `The evidence for ${head} is judged already, and there is no newer file.${running.length > 0 ? ` ⏳ ${going}.` : ''}` };
   if (missing.length === 0) return { files };
-  const none = missing.map((claim) => `${claim.id} (${namesFor(claim).join(' or ')})`).join(', ');
-  if (running.length > 0) return { wait: `⏳ ${going}, with no file yet for ${none}. Run ${run} again when it is done.` };
-  return { wait: `❌ ${runs > 0 ? 'CI is done, but there is' : `CI has not run on ${head}, so there is`} no file for ${none}. Add the step that makes it, push, and run ${run} again.` };
+  const none = missing.map((claim) => `${claim.id} (${wantedFor(claim)})`).join(', ');
+  if (running.length > 0) return { wait: `⏳ ${going}, with nothing yet for ${none}. Run ${run} again when it is done.` };
+  return { wait: `❌ ${runs > 0 ? 'CI is done, but there is' : `CI has not run on ${head}, so there is`} nothing for ${none}. Correct the name in the claim, or add what makes it and push. Then run ${run} again.` };
 }
 
 function movedOn(then, now, postedIn) {

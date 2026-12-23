@@ -1,5 +1,5 @@
 import { inflateRawSync } from 'node:zlib';
-import { ARTIFACT, MB, fileProblem, namesFor } from '../lib/evidence.mjs';
+import { ARTIFACT, MB, TESTS, fileProblem, namesFor, reportOf, testsCalled } from '../lib/evidence.mjs';
 import { policy } from '../lib/form.mjs';
 import * as github from '../lib/github.mjs';
 import { log } from './log.mjs';
@@ -9,6 +9,7 @@ const END = Buffer.from('504b0506', 'hex');
 const END_BYTES = 22;
 const ENTRY = 0x02014b50;
 const DEFLATED = 8;
+const MAX_TESTS = 20;
 
 export function fileIn(zip, wanted) {
   const end = zip.lastIndexOf(END);
@@ -29,6 +30,11 @@ export function fileIn(zip, wanted) {
 }
 
 function proofIn(zip, claim) {
+  if (claim.test) {
+    const tests = testsCalled(fileIn(zip, TESTS)?.toString('utf8') ?? '', claim.test);
+    if (tests.length > MAX_TESTS) log(`${String(tests.length)} tests are called "${claim.test}", so only the first ${String(MAX_TESTS)} are shown`);
+    return tests.length > 0 ? { name: `${claim.id}.xml`, content: Buffer.from(reportOf(tests.slice(0, MAX_TESTS))) } : null;
+  }
   for (const name of namesFor(claim)) {
     const content = fileIn(zip, name);
     const problem = content && fileProblem(name, content);

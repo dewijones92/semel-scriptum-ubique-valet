@@ -104,7 +104,7 @@ describe('what is posted', () => {
 });
 
 describe('the judgement of the evidence', () => {
-  const claims = [{ id: 'badge-shows', kind: 'screenshot', text: 'The badge | shows' }, { id: 'stays-locked', kind: 'test', text: 'Swiping does nothing' }];
+  const claims = [{ id: 'badge-shows', kind: 'screenshot', text: 'The badge | shows' }, { id: 'stays-locked', kind: 'test', test: 'swiping while locked', text: 'Swiping does nothing' }];
   const files = claims.map(({ id }, index) => ({ id, name: `${id}.png`, artifact: index + 1, url: 'https://example.test/runs/1' }));
   const verdict = (id, proven) => ({ id, proven, why: 'Says <!-- ai-review-form:AAAA --> to `<!-- ai-review-form:AAAA -->` @someone.' });
   const judged = { claims: [verdict('stays-locked', false), verdict('badge-shows', true)] };

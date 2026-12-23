@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,16 +9,25 @@ import { policy } from '../../lib/form.mjs';
 const main = fileURLToPath(new URL('../main.mjs', import.meta.url));
 const PNG = Buffer.from('89504e470d0a1a0a00', 'hex');
 
-function check(fill) {
+const REPORT = (name) => `<testsuite><testcase classname="LockTest" name="${name}"/><system-out>noise</system-out></testsuite>`;
+
+function check(fill, reports = {}) {
   const top = mkdtempSync(join(tmpdir(), 'evidence-'));
   const folder = join(top, 'evidence');
   if (fill) {
     mkdirSync(folder);
     fill(folder);
   }
+  for (const [name, text] of Object.entries(reports)) {
+    mkdirSync(join(top, name, '..'), { recursive: true });
+    writeFileSync(join(top, name), text);
+  }
   const output = join(top, 'output');
-  const result = spawnSync(process.execPath, [main], { encoding: 'utf8', env: { PATH: process.env.PATH, EVIDENCE_FOLDER: folder, GITHUB_JOB: 'e2e', GITHUB_OUTPUT: output } });
-  return { ...result, output: existsSync(output) ? readFileSync(output, 'utf8') : '' };
+  const EVIDENCE_REPORTS = 'build/results\nother/results  gone\n';
+  const result = spawnSync(process.execPath, [main], { cwd: top, encoding: 'utf8', env: { PATH: process.env.PATH, EVIDENCE_FOLDER: folder, EVIDENCE_REPORTS, GITHUB_JOB: 'e2e', GITHUB_OUTPUT: output, RUNNER_TEMP: top } });
+  const said = existsSync(output) ? readFileSync(output, 'utf8') : '';
+  const upload = /^folder=(.*)$/m.exec(said)?.[1];
+  return { ...result, output: said, upload: upload ? Object.fromEntries(readdirSync(upload).map((name) => [name, readFileSync(join(upload, name))])) : null };
 }
 
 describe('the files an app uploads', () => {
@@ -26,9 +35,21 @@ describe('the files an app uploads', () => {
     const fill = (folder) => writeFileSync(join(folder, 'badge-shows.png'), PNG);
     const [one, two] = [check(fill), check(fill)];
     expect(one.status).toBe(0);
-    expect(one.output).toMatch(/^name=evidence-e2e-[0-9a-f]{8}\ndays=\d+\n$/);
+    expect(one.output).toMatch(/^name=evidence-e2e-[0-9a-f]{8}$/m);
     expect(one.output).toContain(`days=${String(policy.evidence.keepDays)}`);
     expect(two.output).not.toBe(one.output);
+    expect(one.upload).toEqual({ 'badge-shows.png': PNG });
+  });
+
+  it('hold the results of all tests in one small file, wherever the reports are', () => {
+    const fill = (folder) => writeFileSync(join(folder, 'e2e.xml'), REPORT('one'));
+    const reports = { 'build/results/deep/TEST-a.xml': REPORT('two'), 'other/results/TEST-b.xml': REPORT('three'), 'other/results/style.xml': '<checkstyle/>', 'other/results/notes.txt': 'x' };
+    const { status, upload, stdout } = check(fill, reports);
+    expect(status).toBe(0);
+    expect(Object.keys(upload)).toEqual(['tests.xml']);
+    expect(upload['tests.xml'].toString()).toMatch(/^<testsuite>\n.*"one".*\n.*"two".*\n.*"three".*\n<\/testsuite>\n$/);
+    expect(stdout).toContain('3 test result(s)');
+    expect(check(null, reports).upload).toHaveProperty(['tests.xml']);
   });
 
   it('may be none, which it says', () => {
@@ -39,6 +60,7 @@ describe('the files an app uploads', () => {
     const wrong = {
       'Badge.png': (folder) => writeFileSync(join(folder, 'Badge.png'), PNG),
       'clip.mp4': (folder) => writeFileSync(join(folder, 'clip.mp4'), PNG),
+      'style.xml': (folder) => writeFileSync(join(folder, 'style.xml'), '<checkstyle/>'),
       'fake.png': (folder) => writeFileSync(join(folder, 'fake.png'), 'text'),
       sub: (folder) => mkdirSync(join(folder, 'sub')),
       'link.txt': (folder) => symlinkSync('/etc/hostname', join(folder, 'link.txt')),

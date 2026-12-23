@@ -24,8 +24,18 @@ The rules for agents in all my repositories, so that no repository repeats them.
   step. Start a separate one only for unrelated work, or for something urgent.
 - **One builds, another reviews.** Run `review-pr <number>` after you open it and after each push. Check each finding against
   the code, then fix it or say why not. [How that works](README.md).
+- **A chat or helper started only to run `review-pr` runs on medium effort, not high.** The command starts its own reviewer, at
+  the effort in the policy, whatever the chat runs on.
 - **Say what is true now, and let CI prove it**, where the repository has a `.github/evidence.json`. Write the claims when you
-  open the pull request, and add the test or screenshot step that proves each one. [How that works](README.md).
+  open the pull request, and add the test or screenshot step that proves each one, if there is none yet. [How that works](README.md).
+- **That proof is in proportion to the risk.** The cheapest proof that would really catch the mistake is the right one:
+  - Docs, comments, renames, or dependencies and settings with no visible effect: `No evidence needed: <reason>`.
+  - Small and obvious, such as a colour or a text: no new test. Give that same line when the diff shows it, or point at a test
+    or screenshot that exists.
+  - Logic: a unit test.
+  - What a person sees or does that can go wrong in the running app, such as layout, gestures, playback or sign-in: a screenshot, or
+    a test in a browser or on a device. Rather one more step in a test that exists than a new one.
+  - Only where a mistake is costly, such as lost data, money or security: more than one kind.
 - **Screenshots and logs hold only test data.** In a public repository anyone can see them.
 - **Leave builds, tests and linting to CI on a machine that is not meant for them**, such as the Raspberry Pi. Elsewhere, quick
   checks before a push are welcome. Then watch CI to its end, and fix a red run first.
