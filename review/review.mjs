@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -80,6 +80,7 @@ export function prepare(repo, pr, result, folder) {
     }
   }
   writeFileSync(join(folder, 'request.md'), request(pr, result));
+  copyFileSync(new URL('../working-rules.md', import.meta.url), join(folder, 'working-rules.md'));
 }
 
 export function wrongEarlier(form, findings) {
