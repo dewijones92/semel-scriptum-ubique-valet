@@ -24,6 +24,9 @@ The rules for agents in all my repositories, so that no repository repeats them.
   step. Start a separate one only for unrelated work, or for something urgent.
 - **One builds, another reviews.** Run `review-pr <number>` after you open it and after each push. Check each finding against
   the code, then fix it or say why not. [How that works](README.md).
+- **The reviewer leaves style to CI.** Line length, unused imports, function counts, formatting and other lint or detekt
+  findings are CI's job — do not raise them as review findings. The review spends its rounds on behaviour and correctness
+  that a build cannot see.
 - **A chat or helper started only to run `review-pr` runs on medium effort, not high.** The command starts its own reviewer, at
   the effort in the policy, whatever the chat runs on.
 - **Say what is true now, and let CI prove it**, where the repository has a `.github/evidence.json`. Write the claims when you
