@@ -17,7 +17,8 @@ const MAX_FORM = 45_000;
 const GIT_TIMEOUT_MS = 180_000;
 const REVIEW_TIMEOUT_MS = 8 * 60_000;
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
-const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--again] [--dry-run] [--any-author]';
+const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--again] [--dry-run [--local]] [--any-author]';
+const NOT_ON_MAIN = '0'.repeat(40);
 
 function sh(command, args, cwd) {
   return execFileSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], timeout: GIT_TIMEOUT_MS }).trim();
@@ -130,7 +131,7 @@ export function promptFrom(name) {
   return read(name).replace('{{safety.md}}', () => read('safety.md').trim());
 }
 
-function codeReview({ repo, pr, before, family, folder }) {
+function codeReview({ repo, pr, before, by, folder }) {
   const round = before.rounds.length + 1;
   return {
     kind: 'review',
@@ -139,13 +140,13 @@ function codeReview({ repo, pr, before, family, folder }) {
     schema: formSchema,
     prepare: () => prepare(repo, pr, before, folder),
     wrongIn: (form) => [...wrongPlaces(form, join(folder, 'code')), ...wrongEarlier(form, before.findings)],
-    recordOf: (form) => newRecord(pr, round, family, form, before.evidence?.text),
+    recordOf: (form) => newRecord(pr, round, by, form, before.evidence?.text),
     bodyOf: bodyFor,
     postedIn: (result) => result.rounds.length,
   };
 }
 
-function evidenceReview({ repo, pr, before, family, folder, files }) {
+function evidenceReview({ repo, pr, before, by, folder, files }) {
   const { claims, text } = before.evidence;
   return {
     kind: 'evidence',
@@ -154,7 +155,7 @@ function evidenceReview({ repo, pr, before, family, folder, files }) {
     schema: evidenceSchema,
     prepare: () => prepareEvidence(repo, pr, claims, files, folder),
     wrongIn: (form) => wrongClaims(form, claims),
-    recordOf: (form) => newJudgement(pr, family, form, text, [...new Set(files.map((file) => file.artifact))]),
+    recordOf: (form) => newJudgement(pr, by, form, text, [...new Set(files.map((file) => file.artifact))]),
     bodyOf: (record) => evidenceBody(record, claims, files),
     postedIn: (result) => result.evidence?.judgements.length,
   };
@@ -255,7 +256,7 @@ function movedOn(then, now, postedIn) {
   return postedIn(now.result) !== postedIn(then.result) ? 'another review was posted' : null;
 }
 
-export async function run(args) {
+export async function run(args, tool) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -264,6 +265,7 @@ export async function run(args) {
   const number = Number(positionals[0]);
   const family = values.with ?? familyFrom(process.env);
   if (!Number.isInteger(number) || number < 1 || positionals.length !== 1) throw new Error(USAGE);
+  if (!tool && !values['dry-run']) throw new Error('--local runs a copy that may differ from main, so it only works with --dry-run');
   if (!Object.hasOwn(policy.reviewers, family ?? '')) throw new Error(`say who reviews: --with ${Object.keys(policy.reviewers).join(' or --with ')}`);
   const repo = values.repo ?? sh('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);
   const read = readPullRequest(repo, number);
@@ -292,14 +294,14 @@ export async function run(args) {
   const { name, effort } = policy.reviewers[family];
   const folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
   const cleanUp = () => rmSync(folder, { recursive: true, force: true });
-  for (const [signal, code] of Object.entries(SIGNALS))
-    process.once(signal, () => {
-      stopReviewer();
-      cleanUp();
-      process.exit(code);
-    });
+  const onSignal = (signal) => {
+    stopReviewer();
+    cleanUp();
+    process.exit(SIGNALS[signal]);
+  };
+  for (const signal of Object.keys(SIGNALS)) process.once(signal, onSignal);
   try {
-    const context = { repo, pr, before, family, folder, files: proof?.files };
+    const context = { repo, pr, before, by: { family, tool: tool ?? NOT_ON_MAIN }, folder, files: proof?.files };
     const job = proof ? evidenceReview(context) : codeReview(context);
     job.prepare();
     log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(pr.head.sha)}: ${job.what}. This takes a few minutes`);
@@ -314,5 +316,6 @@ export async function run(args) {
     tell(number, judge(readPullRequest(repo, number)));
   } finally {
     cleanUp();
+    for (const signal of Object.keys(SIGNALS)) process.off(signal, onSignal);
   }
 }

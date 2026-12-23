@@ -48,13 +48,14 @@ function review(id, sha, body) {
 
 function prepared(reviews) {
   const out = mkdtempSync(join(folder, 'out-'));
-  const rounds = roundsFrom(reviews, 7);
+  const rounds = roundsFrom(reviews, 7, [{ commit: TOOL, since: '2026-12-01T00:00:00Z' }]);
   const pr = { number: 7, title: 't', body: '', head: { sha: commits.at(-1) }, base: { ref: 'main' } };
   prepare(repo, pr, { rounds, findings: findingsFrom(rounds, []) }, out);
   return (name) => readFileSync(join(out, name), 'utf8');
 }
 
-const sound = (sha) => encode(newRecord({ number: 7, head: { sha }, base: { ref: 'main' } }, 1, 'claude', { summary: 'The change is sound.', findings: [], earlier: [] }));
+const TOOL = 'd'.repeat(40);
+const sound = (sha, tool = TOOL) => encode(newRecord({ number: 7, head: { sha }, base: { ref: 'main' } }, 1, { family: 'claude', tool }, { summary: 'The change is sound.', findings: [], earlier: [] }));
 
 it('gives the reviewer the code and a plain diff, whatever the git settings', () => {
   const read = prepared([]);
@@ -74,6 +75,7 @@ it('counts from the last review that could be read and was made as the policy as
   const unreadable = review(2, commits[3], '<!-- ai-review-form:AAAA -->');
   expect(prepared([good, unreadable])('since-last-review.diff')).toBe(since);
   expect(prepared([unreadable])('since-last-review.diff')).toContain('+first');
+  expect(prepared([review(1, commits[1], sound(commits[1], 'e'.repeat(40)))])('since-last-review.diff')).toContain('+first');
 });
 
 it('refuses a change that is in the base branch already', () => {

@@ -8,6 +8,7 @@ import { bodyFor, evidenceBody, mayReview, promptFrom, request, wrongClaims, wro
 import { answerFrom, everythingBeside, familyFrom, formFrom } from '../reviewers.mjs';
 
 const HEAD = 'a'.repeat(40);
+const BY = { family: 'claude', tool: 'd'.repeat(40) };
 const pr = { number: 7, head: { sha: HEAD }, base: { ref: 'main' } };
 const finding = { severity: 'major', file: 'src/a.mjs', line: 2, title: 'Fails on an empty list', why: 'It divides by zero then.', fix: 'Return early.' };
 const form = (over) => ({ summary: 'The change is mostly sound.', findings: [finding], earlier: [], ...over });
@@ -79,7 +80,7 @@ describe('what Neon may not read', () => {
 
 describe('what is posted', () => {
   it('shows people the findings and holds the same form for the gate', () => {
-    const record = newRecord(pr, 1, 'claude', form());
+    const record = newRecord(pr, 1, BY, form());
     const body = bodyFor(record);
     expect(body).toContain('Round 1: Opus 5.6 (medium) reviewed aaaaaaa');
     expect(body).toContain('`r1#1` major: Fails on an empty list');
@@ -88,14 +89,14 @@ describe('what is posted', () => {
 
   it('leaves code as it was written, and pings nobody outside it', () => {
     const fix = 'Tell @someone <b> to use `if (a < b || c) gate@main`.';
-    const body = bodyFor(newRecord(pr, 1, 'claude', form({ findings: [{ ...finding, fix }] })));
+    const body = bodyFor(newRecord(pr, 1, BY,form({ findings: [{ ...finding, fix }] })));
     expect(body).toContain('`if (a < b || c) gate@main`');
     expect(body).not.toMatch(/@someone|<b>/);
   });
 
   it('keeps the form whole when the text is too long for GitHub', () => {
     const long = { ...finding, why: '界'.repeat(1200), fix: '界'.repeat(600) };
-    const record = newRecord(pr, 1, 'claude', form({ findings: Array(20).fill(long), earlier: Array(100).fill({ id: 'r1#1', settled: true, why: '界'.repeat(600) }) }));
+    const record = newRecord(pr, 1, BY, form({ findings: Array(20).fill(long), earlier: Array(100).fill({ id: 'r1#1', settled: true, why: '界'.repeat(600) }) }));
     const body = bodyFor(record);
     expect(body.length).toBeLessThan(65_536);
     expect(decode(body)).toEqual(record);
@@ -109,7 +110,7 @@ describe('the judgement of the evidence', () => {
   const judged = { claims: [verdict('stays-locked', false), verdict('badge-shows', true)] };
 
   it('shows each claim, its verdict and its file, and holds the same form for the gate', () => {
-    const record = newJudgement(pr, 'claude', judged, 'the claims', [1, 2]);
+    const record = newJudgement(pr, BY, judged, 'the claims', [1, 2]);
     const body = evidenceBody(record, claims, files);
     expect(body).toContain('## 📸 Evidence: Opus 5.6 (medium) judged aaaaaaa');
     expect(body).toMatch(/\| ✅ \| `badge-shows` \(screenshot\): The badge \\\| shows \|.*\[badge-shows\.png\]\(https:\/\/example\.test\/runs\/1\) \|\n\| ❌ \| `stays-locked`/);
@@ -138,8 +139,8 @@ describe('the prompts', () => {
 
 describe('the request for the next round', () => {
   it('lists what is open and what the author said about it', () => {
-    const reviews = [posted(bodyFor(newRecord(pr, 1, 'claude', form({ findings: [finding, { ...finding, title: 'Leaks a file handle' }] }))))];
-    const rounds = roundsFrom(reviews, 7);
+    const reviews = [posted(bodyFor(newRecord(pr, 1, BY,form({ findings: [finding, { ...finding, title: 'Leaks a file handle' }] }))))];
+    const rounds = roundsFrom(reviews, 7, [{ commit: BY.tool, since: '2026-12-01T00:00:00Z' }]);
     const comments = [{ author_association: 'OWNER', updated_at: '2026-12-23T15:00:00Z', body: 'r1#2: not doing this, it closes itself' }];
     const text = request({ title: 'feat: a thing', body: 'What it does' }, { rounds, findings: findingsFrom(rounds, comments) });
     expect(text).toContain('# Round 2: feat: a thing');
@@ -148,10 +149,10 @@ describe('the request for the next round', () => {
 
   it('asks about a claimed fix for a finding from any earlier round, exactly once', () => {
     const reviews = [
-      posted(bodyFor(newRecord(pr, 1, 'claude', form())), 1),
-      posted(bodyFor(newRecord(pr, 2, 'claude', form({ findings: [], earlier: [{ id: 'r1#1', settled: false, why: 'Still fails.' }] }))), 2),
+      posted(bodyFor(newRecord(pr, 1, BY,form())), 1),
+      posted(bodyFor(newRecord(pr, 2, BY,form({ findings: [], earlier: [{ id: 'r1#1', settled: false, why: 'Still fails.' }] }))), 2),
     ];
-    const rounds = roundsFrom(reviews, 7);
+    const rounds = roundsFrom(reviews, 7, [{ commit: BY.tool, since: '2026-12-01T00:00:00Z' }]);
     const said = (at) => findingsFrom(rounds, [{ author_association: 'OWNER', updated_at: at, body: 'r1#1: fixed in the last commit' }]);
     const claimed = said('2026-12-23T15:00:00Z');
     expect(claimed[0].settled).toBe(true);
