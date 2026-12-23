@@ -34,8 +34,8 @@ describe('tracked files', () => {
   });
 
   it('are never secrets or local settings', () => {
-    const paths = ['deploy.pem', 'app/.env', '.env.local', 'a/release.KEY', '.env.example', 'src/keys.ts', 'monkey'];
-    expect(secretProblems(paths)).toHaveLength(4);
+    const paths = ['deploy.pem', 'app/.env', '.env.local', 'a/release.KEY', 'ssh/id_ed25519', '.env.example', 'src/keys.ts', 'monkey', 'id_ed25519.pub'];
+    expect(secretProblems(paths)).toHaveLength(5);
   });
 
   it('link only to files that exist', () => {

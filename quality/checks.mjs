@@ -10,6 +10,7 @@ const FORBIDDEN = [
   /\.(keystore|jks|p12|pfx|pem|key)$/i,
   /^(keystore|local)\.properties$/i,
   /^google-services\.json$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)(_sk)?$/i,
   /^\.env(\..+)?$/i,
 ];
 const ALLOWED = ['.env.example'];
