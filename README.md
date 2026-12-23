@@ -45,8 +45,9 @@ Every finding has an id, such as `r1#2`: round 1, finding 2. The last word count
 - **A later review** says it is settled, or that it is not.
 - **A comment** by the owner or a collaborator gives the reason: `r1#2: not doing this, because …`. At least 10 characters.
 
-`This review cannot be read` means the form was damaged or belongs to an older version of these rules. Run
-`review-pr <number> --again`: the new review covers the whole change and says whether that settles it.
+`This review cannot be read` means the form was damaged, was made beside another review, or belongs to an older version of
+these rules. Run `review-pr <number> --again`: the new review counts from the last one that could be read, or covers the
+whole change, and says whether that settles it.
 
 GitHub starts no workflow when a thread is resolved. Any comment on the pull request makes the gate look again, and so does
 `gh workflow run ai-review.yml -f pr=<number>`.
