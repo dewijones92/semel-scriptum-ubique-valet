@@ -28,7 +28,7 @@ repository that uses it follows on its next pull request.
 |---|---|---|
 | critical | high | ❌ Always blocks, in every round |
 | major | medium | ❌ Always blocks, in every round |
-| minor | low | ❌ Blocks in round 1, and in any round that also brought high or medium. Otherwise 🙈 ignored |
+| minor | low | ❌ Blocks in the first review that can be read, normally round 1, and in any round that also brought high or medium. Otherwise 🙈 ignored |
 
 Each review is a round. A finding keeps the round it arrived in, so a minor one from round 1 still has to be settled in
 round 5. From round 2 on, the reviewer looks for new findings only in what changed since the last review.

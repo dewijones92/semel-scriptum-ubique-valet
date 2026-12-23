@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSy
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { parseArgs } from 'node:util';
-import { encode, formSchema, newRecord, policy, problems } from '../lib/form.mjs';
+import { HEADING, encode, formSchema, newRecord, policy, problems } from '../lib/form.mjs';
 import { postOnce, readPullRequest } from '../lib/github.mjs';
 import { judge, plain, reviewedAsAsked, short } from '../lib/judge.mjs';
 import { askReviewer, familyFrom, stopReviewer } from './reviewers.mjs';
@@ -94,9 +94,11 @@ export function wrongEarlier(form, findings) {
 }
 
 export function wrongPlaces(form, code) {
+  const root = realpathSync(code);
   return form.findings.flatMap(({ file, line }, index) => {
-    const path = join(code, normalize(file));
-    if (!path.startsWith(`${code}/`) || !existsSync(path) || !statSync(path).isFile())
+    const named = join(root, normalize(file));
+    const path = existsSync(named) ? realpathSync(named) : '';
+    if (!named.startsWith(`${root}/`) || !path.startsWith(`${root}/`) || !statSync(path).isFile())
       return [`form.findings[${String(index)}].file: there is no ${file} under code/`];
     const lines = readFileSync(path, 'utf8').split('\n').length;
     return line <= lines ? [] : [`form.findings[${String(index)}].line: ${file} has only ${String(lines)} lines`];
@@ -138,7 +140,7 @@ export function bodyFor(record) {
   );
   const checked = earlier.map((entry) => `- ${entry.settled ? '✅' : '❌'} \`${entry.id}\`: ${plain(entry.why)}`);
   const shown = [
-    `## 🔍 Round ${String(round)}: ${name} (${effort}) reviewed ${short(record.commit)}`,
+    `${HEADING}${String(round)}: ${name} (${effort}) reviewed ${short(record.commit)}`,
     plain(summary),
     ...(told.length > 0 ? told : ['✅ No new findings.']),
     ...(checked.length > 0 ? [`### Earlier findings\n\n${checked.join('\n')}`] : []),
