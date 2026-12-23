@@ -6,6 +6,7 @@ repository that uses it follows on its next pull request.
 | Part | What it does |
 |---|---|
 | [`policy.json`](policy.json) | 🎚️ Who reviews, and which findings block a merge. **Change your mind here.** |
+| [`working-rules.md`](working-rules.md) | 🤝 How agents build, test and hand in work. Each repository points here, and the reviewer judges by it |
 | [`review/`](review/prompt.md) | 🔍 `review-pr <number>`: a fresh agent reads the change, fills in a form, and the form is posted on the pull request |
 | [`lib/form.mjs`](lib/form.mjs) | 🧩 The one definition of that form. The reviewer has to fill it in, and the gate refuses anything else |
 | [`gate/`](gate/action.yml) | 🚦 Reads the forms, applies the policy and sets the `AI review` status to ✅ or ❌ |
@@ -129,7 +130,13 @@ Then:
 1. Add a ruleset for the default branch: changes by pull request only, with the required checks `AI review`,
    `pr-quality / pr-quality` (plain `pr-quality` in this repository) and the repository's own tests. For `AI review`, choose
    GitHub Actions as the source, so that a status set by hand does not count.
-2. A file over 5 MB on purpose goes in `.github/pr-quality.json`: `{"bigOnPurpose": {"path/to/file": 10}}` (in MB).
+2. Let its `CLAUDE.md` point at the shared rules, and hold only what is different or easy to get wrong there:
+
+   ```md
+   **First read [how we work](https://github.com/dewijones92/semel-scriptum-ubique-valet/blob/main/working-rules.md).** To print it:
+   `gh api -H 'Accept: application/vnd.github.raw' repos/dewijones92/semel-scriptum-ubique-valet/contents/working-rules.md`
+   ```
+3. A file over 5 MB on purpose goes in `.github/pr-quality.json`: `{"bigOnPurpose": {"path/to/file": 10}}` (in MB).
 
 ## Checks
 

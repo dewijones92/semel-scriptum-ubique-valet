@@ -62,6 +62,7 @@ it('gives the reviewer the code and a plain diff, whatever the git settings', ()
   expect(read('change.diff')).toMatch(/\+first\n[\s\S]*\+second\n[\s\S]*\+third\n/);
   expect(read('change.diff')).not.toMatch(/\u001b|\+LOCKED|\+base/);
   expect(read('change.diff')).toContain('package-lock.json');
+  expect(read('working-rules.md')).toContain('How we work');
   expect(() => read('since-last-review.diff')).toThrow('ENOENT');
 });
 
