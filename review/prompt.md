@@ -38,5 +38,5 @@ An empty list of findings is a good answer when the change is sound.
   - `title`: the fault in one short sentence.
   - `why`: the concrete case that fails.
   - `fix`: the smallest change that fixes it.
-- `earlier`: one entry for each finding that `request.md` lists as open. `settled` is true when the code now fixes it, or
+- `earlier`: exactly one entry for each finding that `request.md` lists, and no others. `settled` is true when the code now fixes it, or
   when the author's reason for not fixing it holds. Say why. Do not repeat an earlier finding under `findings`.

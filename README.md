@@ -15,8 +15,8 @@ repository that uses it follows on its next pull request.
 ## How a pull request gets its ✅
 
 1. You push. The status says `❌ No review of abc1234 yet. Run: review-pr 12`.
-2. Run that. Claude's work is reviewed by Opus 5.6 and Gemini's by Neon, both at medium effort. It takes a few minutes, so
-   give the command at least 10 minutes. It prints what blocks.
+2. Run that. Claude's work is reviewed by Opus 5.6 and Gemini's by Neon, both at medium effort. It takes a few minutes and
+   stops itself after 8, so give the command 10. It prints what blocks.
 3. Check each finding against the code. Fix it and push, or say why not (see below). A push needs a new review, which also
    says whether the earlier findings are now settled.
 4. When nothing blocks, the status is ✅.
@@ -46,7 +46,7 @@ Every finding has an id, such as `r1#2`: round 1, finding 2. The last word count
 - **A comment** by the owner or a collaborator gives the reason: `r1#2: not doing this, because …`. At least 10 characters.
 
 `This review cannot be read` means the form was damaged or belongs to an older version of these rules. Run
-`review-pr <number> --again`, then answer that finding.
+`review-pr <number> --again`: the new review covers the whole change and says whether that settles it.
 
 GitHub starts no workflow when a thread is resolved. Any comment on the pull request makes the gate look again, and so does
 `gh workflow run ai-review.yml -f pr=<number>`.
@@ -54,8 +54,11 @@ GitHub starts no workflow when a thread is resolved. Any comment on the pull req
 ## What the review can and cannot do
 
 - The reviewer **only reads**. It cannot run code, so it misses faults that only show when the programs run. Test those yourself.
-- It is held to the form, the commit and the model in the policy. A review of an older commit, or by another model, does
-  not count.
+- It cannot read outside the folder made for the review, so a pull request cannot trick it into posting a secret. Claude's
+  `--restricted` sees to that for Opus, and deny rules for everything beside the folder do for Neon. Neon can still search
+  the web.
+- It is held to the form, the commit, the base branch and the model in the policy. A review of an older commit, against
+  another base or by another model does not count.
 - It is posted from the author's own account. The gate stops a forgotten or sloppy review, not someone who sets out to
   forge one.
 
@@ -79,7 +82,7 @@ Run it inside the project, or add `--repo owner/name`. It knows whether Claude o
 name: AI review
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, edited, synchronize, reopened]
   pull_request_review:
     types: [submitted, edited, dismissed]
   issue_comment:
