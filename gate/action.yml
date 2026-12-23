@@ -1,5 +1,5 @@
 name: AI review gate
-description: Sets the AI review status from CodeRabbit's review of the head commit and the policy in policy.json
+description: Sets the AI review status from the typed reviews on a pull request and the policy in policy.json
 inputs:
   pr:
     description: Pull request number, for a run started by hand
@@ -11,7 +11,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Judge CodeRabbit's review against the policy
+    - name: Judge the reviews against the policy
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}

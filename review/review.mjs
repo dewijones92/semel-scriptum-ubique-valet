@@ -1,0 +1,162 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, normalize } from 'node:path';
+import { parseArgs } from 'node:util';
+import { encode, formSchema, newRecord, policy, problems } from '../lib/form.mjs';
+import { post, readPullRequest } from '../lib/github.mjs';
+import { judge, plain, short } from '../lib/judge.mjs';
+import { askReviewer, familyFrom } from './reviewers.mjs';
+
+const TRIES = 2;
+const MAX_BODY = 60_000;
+const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--again] [--dry-run]';
+
+function log(message) {
+  console.error(`dewidebug review-pr: ${message}`);
+}
+
+function sh(command, args, cwd) {
+  return execFileSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+export function request(pr, { rounds, findings }) {
+  const open = findings.filter((finding) => finding.round > 0 && !finding.settled);
+  const answered = findings.filter((finding) => finding.round > 0 && finding.settled && finding.round === rounds.length);
+  const describe = (finding) =>
+    [
+      `### ${finding.id} (${finding.severity}) ${finding.file}:${String(finding.line)}`,
+      finding.title,
+      `Why: ${finding.why}`,
+      ...(finding.said ? [`Said about it since: ${finding.said}`] : []),
+    ].join('\n\n');
+  return [
+    `# Round ${String(rounds.length + 1)}: ${pr.title}`,
+    pr.body ?? '',
+    '# Open findings from earlier rounds: judge each one under `earlier`',
+    ...(open.length > 0 ? open.map(describe) : ['None.']),
+    ...(answered.length > 0 ? ['# Findings the author says are dealt with: judge these under `earlier` too', ...answered.map(describe)] : []),
+    '',
+  ].join('\n\n');
+}
+
+function prepare(repo, pr, result, folder) {
+  const code = join(folder, 'code');
+  sh('gh', ['repo', 'clone', repo, code, '--', '--quiet', '--no-checkout', '--filter=blob:none']);
+  const git = (...args) => sh('git', args, code);
+  git('fetch', '--quiet', 'origin', `refs/pull/${String(pr.number)}/head`);
+  git('checkout', '--quiet', '--detach', pr.head.sha);
+  const leftOut = ['--', '.', ...policy.leftOutOfTheDiff.map((pattern) => `:(exclude,glob)**/${pattern}`)];
+  const save = (name, from) =>
+    writeFileSync(join(folder, name), `${git('diff', '--stat', from, pr.head.sha)}\n\n${git('diff', from, pr.head.sha, ...leftOut)}\n`);
+  const start = git('merge-base', `origin/${pr.base.ref}`, pr.head.sha);
+  save('change.diff', start);
+  const last = result.rounds.at(-1)?.commit;
+  if (last) {
+    try {
+      git('fetch', '--quiet', 'origin', last);
+      save('since-last-review.diff', last);
+    } catch (error) {
+      log(`the last reviewed commit ${short(last)} is gone, so the whole change counts as new: ${error.message.split('\n')[0]}`);
+      save('since-last-review.diff', start);
+    }
+  }
+  writeFileSync(join(folder, 'request.md'), request(pr, result));
+}
+
+export function wrongPlaces(form, code) {
+  return form.findings.flatMap(({ file, line }, index) => {
+    const path = join(code, normalize(file));
+    if (!path.startsWith(`${code}/`) || !existsSync(path) || !statSync(path).isFile())
+      return [`form.findings[${String(index)}].file: there is no ${file} under code/`];
+    const lines = readFileSync(path, 'utf8').split('\n').length;
+    return line <= lines ? [] : [`form.findings[${String(index)}].line: ${file} has only ${String(lines)} lines`];
+  });
+}
+
+function review(family, folder) {
+  const prompt = readFileSync(new URL('./prompt.md', import.meta.url), 'utf8');
+  let wrong = [];
+  for (let attempt = 1; attempt <= TRIES; attempt++) {
+    const again = wrong.length > 0 ? `\n\nYour last answer was refused. Fix this and answer again:\n- ${wrong.join('\n- ')}` : '';
+    try {
+      const form = askReviewer(family, prompt + again, folder);
+      wrong = problems(form, formSchema);
+      if (wrong.length === 0) wrong = wrongPlaces(form, join(folder, 'code'));
+      if (wrong.length === 0) return form;
+    } catch (error) {
+      wrong = [error.message];
+    }
+    log(`attempt ${String(attempt)} of ${String(TRIES)} was refused: ${wrong.join('; ')}`);
+  }
+  throw new Error('no usable review, so nothing was posted');
+}
+
+export function bodyFor(record, round) {
+  const { name, effort } = policy.reviewers[record.reviewer.family];
+  const { summary, findings, earlier } = record.form;
+  const told = findings.map((finding, index) =>
+    [
+      `### \`r${String(round)}#${String(index + 1)}\` ${finding.severity}: ${plain(finding.title)}`,
+      `\`${finding.file.replaceAll('`', '')}:${String(finding.line)}\``,
+      plain(finding.why),
+      `**Fix:** ${plain(finding.fix)}`,
+    ].join('\n\n'),
+  );
+  const checked = earlier.map((entry) => `- ${entry.settled ? '✅' : '❌'} \`${entry.id}\`: ${plain(entry.why)}`);
+  const shown = [
+    `## 🔍 Round ${String(round)}: ${name} (${effort}) reviewed ${short(record.commit)}`,
+    plain(summary),
+    ...(told.length > 0 ? told : ['✅ No new findings.']),
+    ...(checked.length > 0 ? [`### Earlier findings\n\n${checked.join('\n')}`] : []),
+  ].join('\n\n');
+  const form = encode(record);
+  return `${[...shown].slice(0, MAX_BODY - form.length).join('')}\n\n${form}`;
+}
+
+function tell(number, result) {
+  console.log(result.description);
+  for (const finding of result.blocking)
+    console.log(`\n${finding.id} (${finding.level})${finding.file ? ` ${finding.file}:${String(finding.line)}` : ''}: ${finding.title}${finding.why ? `\n  Why: ${finding.why}\n  Fix: ${finding.fix}` : `\n  ${finding.url}`}`);
+  if (result.blocking.length > 0)
+    console.log(
+      `\nCheck each one against the code first. If it is right, fix it, push, and run review-pr ${String(number)} again.\n` +
+        `If it is not, comment on the pull request with the id and the reason: "r1#2: not doing this, because …".`,
+    );
+}
+
+export function run(args) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { repo: { type: 'string' }, with: { type: 'string' }, again: { type: 'boolean' }, 'dry-run': { type: 'boolean' } },
+  });
+  const number = Number(positionals[0]);
+  const family = values.with ?? familyFrom(process.env);
+  if (!Number.isInteger(number) || number < 1 || positionals.length !== 1) throw new Error(USAGE);
+  if (!Object.hasOwn(policy.reviewers, family ?? '')) throw new Error(`say who reviews: --with ${Object.keys(policy.reviewers).join(' or --with ')}`);
+  const repo = values.repo ?? sh('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);
+  const read = readPullRequest(repo, number);
+  const { pr } = read;
+  const before = judge(read);
+  if (pr.state !== 'open' && !values['dry-run']) throw new Error(`${repo}#${String(number)} is ${pr.state}`);
+  if (before.reviewed && !values.again) {
+    log(`${short(pr.head.sha)} is reviewed already; add --again for another review of the same commit`);
+    return tell(number, before);
+  }
+  const { name, effort } = policy.reviewers[family];
+  const folder = mkdtempSync(join(tmpdir(), 'review-pr-'));
+  try {
+    prepare(repo, pr, before, folder);
+    log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(pr.head.sha)}, round ${String(before.rounds.length + 1)}. This takes a few minutes`);
+    const started = Date.now();
+    const record = newRecord(number, pr.head.sha, family, review(family, folder));
+    log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s with ${String(record.form.findings.length)} finding(s)`);
+    const body = bodyFor(record, before.rounds.length + 1);
+    if (values['dry-run']) return console.log(body);
+    post(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body });
+    tell(number, judge(readPullRequest(repo, number)));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
