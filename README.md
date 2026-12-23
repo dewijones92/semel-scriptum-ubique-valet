@@ -53,10 +53,11 @@ GitHub starts no workflow when a thread is resolved. Any comment on the pull req
 
 ## What the review can and cannot do
 
-- The reviewer **only reads**. It cannot run code, so it misses faults that only show when the programs run. Test those yourself.
-- It cannot read outside the folder made for the review, so a pull request cannot trick it into posting a secret. Claude's
-  `--restricted` sees to that for Opus, and deny rules for everything beside the folder do for Neon. Neon can still search
-  the web.
+- The reviewer **only reads**: the pull request, and the web for documentation and other public repositories. Opus can open
+  pages. Neon only has web search. Neither can run code, so they miss faults that
+  only show when the programs run. Test those yourself.
+- It cannot read files outside the folder made for the review, so a pull request cannot trick it into posting a secret.
+  Claude's `--restricted` sees to that for Opus, and deny rules for everything beside the folder do for Neon.
 - It is held to the form, the commit, the base branch and the model in the policy. A review of an older commit, against
   another base or by another model does not count.
 - It is posted from the author's own account. The gate stops a forgotten or sloppy review, not someone who sets out to
