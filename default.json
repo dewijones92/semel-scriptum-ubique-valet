@@ -1,0 +1,36 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "What every repository of mine wants from Renovate. Use it with \"extends\": [\"github>dewijones92/semel-scriptum-ubique-valet\"].",
+  "extends": ["config:recommended", ":dependencyDashboard", ":semanticCommits"],
+  "labels": ["dependencies"],
+  "schedule": ["every weekend"],
+  "prConcurrentLimit": 10,
+  "minimumReleaseAge": "3 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Patch, minor and same-tag digest updates merge by themselves once every check is green. Renovate merges them itself, because GitHub's own auto-merge does not wait for checks that are not required.",
+      "matchUpdateTypes": ["patch", "minor", "digest"],
+      "automerge": true
+    },
+    {
+      "description": "Major versions never merge by themselves. They are held and labelled needs-review.",
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "labels": ["dependencies", "needs-review"]
+    },
+    {
+      "description": "One pull request for routine GitHub Actions bumps.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["patch", "minor", "digest"],
+      "groupName": "github actions"
+    }
+  ],
+  "vulnerabilityAlerts": {
+    "description": "A security fix does not wait for the weekend or the 3-day age. A major one still waits for a person.",
+    "schedule": ["at any time"],
+    "minimumReleaseAge": null,
+    "addLabels": ["security"]
+  }
+}

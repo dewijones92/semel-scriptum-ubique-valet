@@ -1,0 +1,16 @@
+name: PR quality
+description: Checks the pull request's title and description, and every tracked file
+runs:
+  using: composite
+  steps:
+    - name: The title and description say what changed
+      if: github.event_name == 'pull_request'
+      shell: bash
+      env:
+        PR_TITLE: ${{ github.event.pull_request.title }}
+        PR_BODY: ${{ github.event.pull_request.body }}
+        PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      run: node "$GITHUB_ACTION_PATH/main.mjs" pr
+    - name: No big, secret or broken files
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/main.mjs" files

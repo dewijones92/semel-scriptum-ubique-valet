@@ -1,0 +1,15 @@
+{
+  "name": "semel-scriptum-ubique-valet",
+  "private": true,
+  "type": "module",
+  "description": "Written once, it holds everywhere: the pull request rules shared by my repositories",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

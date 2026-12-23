@@ -1,0 +1,15 @@
+{
+  "levels": {
+    "critical": "high",
+    "major": "medium",
+    "minor": "low",
+    "trivial": "low",
+    "nitpick": "low",
+    "info": "low"
+  },
+  "unknownLevel": "medium",
+  "alwaysBlock": ["high", "medium"],
+  "otherLevelsBlockUntilRound": 1,
+  "otherLevelsBlockBesideOnesThatAlwaysBlock": true,
+  "exemptBots": ["renovate[bot]", "dependabot[bot]"]
+}

@@ -1,0 +1,20 @@
+name: AI review gate
+description: Sets the AI review status from CodeRabbit's review of the head commit and the policy in policy.json
+inputs:
+  pr:
+    description: Pull request number, for a run started by hand
+    required: false
+    default: ''
+  token:
+    description: A token that can read the pull request and write commit statuses
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Judge CodeRabbit's review against the policy
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PR_NUMBER: ${{ inputs.pr }}
+        COMMIT_STATUS_CONTEXT: AI review
+      run: node "$GITHUB_ACTION_PATH/main.mjs"
