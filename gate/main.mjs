@@ -16,11 +16,15 @@ function askedFor(event) {
   return Number(number);
 }
 
+function withoutEmojisGitHubRefuses(text) {
+  return text.replace(/[\u{10000}-\u{10FFFF}]\uFE0F? ?/gu, '');
+}
+
 function setStatus(repo, head, state, description) {
   postUntilItWorks(`repos/${repo}/statuses/${head}`, {
     state,
     context: env['COMMIT_STATUS_CONTEXT'],
-    description: [...description].slice(0, MAX_DESCRIPTION).join(''),
+    description: [...withoutEmojisGitHubRefuses(description)].slice(0, MAX_DESCRIPTION).join(''),
     target_url: `${env['GITHUB_SERVER_URL'] ?? 'https://github.com'}/${repo}/actions/runs/${env['GITHUB_RUN_ID'] ?? ''}`,
   });
   log(`${short(head)} is ${state}: ${description}`);

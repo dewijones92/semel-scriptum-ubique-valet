@@ -19,6 +19,10 @@ const asked = args.find((arg) => arg.startsWith('repos/') || arg === 'graphql');
 const path = asked.split('?')[0];
 appendFileSync(process.env.FAKE_GH_ANSWERS + '.asked', asked + '\\n');
 if (args.includes('POST')) {
+  if (/[\\u{10000}-\\u{10FFFF}]/u.test(JSON.parse(input).description)) {
+    console.error("gh: Validation failed: Description doesn't accept 4-byte Unicode (Validation Failed)");
+    process.exit(1);
+  }
   appendFileSync(process.env.FAKE_GH_POSTED, JSON.stringify({ path, ...JSON.parse(input) }) + '\\n');
   console.log('{}');
 } else if (path in answers) {
@@ -130,7 +134,7 @@ describe('the gate sets one status on the newest commit', () => {
   it('asks for evidence only where the base branch switches it on', () => {
     const body = '## 📸 Evidence\n\n- badge-shows (screenshot): The lock badge shows on the player';
     expect(gate({ reviews: [sound], pr: { body } }).statuses).toMatchObject([{ state: 'success' }]);
-    expect(gate({ reviews: [sound], evidence: true }).statuses).toMatchObject([{ state: 'failure', description: expect.stringContaining('## 📸 Evidence') }]);
+    expect(gate({ reviews: [sound], evidence: true }).statuses).toMatchObject([{ state: 'failure', description: expect.stringContaining('add "## Evidence" with') }]);
     expect(gate({ reviews: [sound], evidence: true, pr: { body } }).statuses).toMatchObject([{ state: 'failure', description: expect.stringContaining('claims changed') }]);
     expect(gate({ reviews: [sound], evidence: true, pr: { body } }).asked).toContain(`${SWITCH}?ref=main`);
   });
