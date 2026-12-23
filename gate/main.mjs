@@ -115,7 +115,7 @@ function reviewThreads(repo, number) {
   return threads;
 }
 
-function judgeFindings(repo, number, reviews) {
+function judgeFindings(repo, number, reviews, reviewed) {
   const threads = reviewThreads(repo, number);
   const comments = ghPages(`repos/${repo}/issues/${String(number)}/comments`, null);
   const { findings, rounds } = collectFindings(reviews, threads, comments, policy);
@@ -125,7 +125,8 @@ function judgeFindings(repo, number, reviews) {
       `PR #${String(number)} ${finding.id} round=${String(finding.round)} level=${finding.level} severity=${finding.severity} settled=${String(finding.settled)} blocks=${String(result.blocking.includes(finding))}: ${finding.title.slice(0, 80)}`,
     );
   const file = process.env['GITHUB_STEP_SUMMARY'];
-  if (file) appendFileSync(file, summary(number, result, findings));
+  const shown = reviewed ? result : { ...result, description: `⏳ Not fully reviewed yet. So far: ${result.description}` };
+  if (file) appendFileSync(file, summary(number, shown, findings));
   return result;
 }
 
@@ -227,9 +228,9 @@ function judge(repo, number, context, targetUrl, pendingMinutes, hintedHead, rec
   const botExempt = (shared ?? []).length === 0 && botOnly(pr, commits, policy.exemptBots)[0];
   let unexempted = decide(pr, reviews, runs, [], now, pendingMinutes);
   const reviewed = unexempted[0] === 'success';
-  const result = botExempt ? null : judgeFindings(repo, number, reviews);
+  const result = botExempt ? null : judgeFindings(repo, number, reviews, reviewed);
   if (reviewed) {
-    const { state: found, description: says } = result ?? judgeFindings(repo, number, reviews);
+    const { state: found, description: says } = result ?? judgeFindings(repo, number, reviews, reviewed);
     unexempted = [found, says, `${unexempted[2]}; ${says}`];
   }
   if (!botExempt && reviewed) [state, description, reason] = unexempted;

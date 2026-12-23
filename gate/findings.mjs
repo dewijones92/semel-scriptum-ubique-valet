@@ -9,8 +9,10 @@ const LINKED_ID = /#finding-(\w+)/g;
 const LISTED_SEVERITY = /<strong>(Critical|Major|Minor|Trivial|Nitpick|Info)<\/strong>/i;
 const LISTED_TITLE = /<div><strong>([\s\S]*?)<\/strong><\/div>/;
 const THREAD_BADGE = /^\*\*(?:<picture>.*?<\/picture>)?\s*([A-Za-z]+)\*\* · /gm;
-const LOOKS_LIKE_FINDINGS =
-  /severity:|cr-comment:|#finding-|review-finding-badges|actionable-|Actionable comments posted: [1-9]|Nitpick comments|Outside diff/i;
+const LISTED_COUNT =
+  /alt="(?!(?:Critical|Major|Minor|Trivial|Info)")[^"]+"[^<>]*><\/picture><\/sub> · (\d+)<\/summary>/g;
+const CONTEXT_CHARS = 200;
+const PLAIN_CHARS = 4000;
 const ANSWER = /^\s*(?:[-*]\s+)?`?(r\d+#\d+)`?\s*:\s*(\S.*)$/gim;
 const MIN_ANSWER_CHARS = 10;
 const TRUSTED = ['OWNER', 'COLLABORATOR'];
@@ -21,6 +23,7 @@ export function levelOf(severity, policy) {
 
 function plain(text) {
   return text
+    .slice(0, PLAIN_CHARS)
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
@@ -44,7 +47,7 @@ export function bodyFindings(body, threadIds) {
       kind: 'architecture',
       severity,
       title: plain(match[1]),
-      context: ROW_IS_CONTEXT.test(body.slice(0, match.index)),
+      context: ROW_IS_CONTEXT.test(body.slice(Math.max(0, match.index - CONTEXT_CHARS), match.index)),
     });
   }
   let previous = 0;
@@ -65,6 +68,9 @@ export function bodyFindings(body, threadIds) {
   for (const id of new Set([...body.matchAll(LINKED_ID)].map((match) => match[1])))
     if (!threadIds.has(id) && !listed.has(id))
       found.push({ at: body.length, ...unreadable('an inline comment that has no thread'), context: false });
+  const announced = [...body.matchAll(LISTED_COUNT)].reduce((sum, match) => sum + Number(match[1]), 0);
+  if (announced !== commentIds(body).length)
+    found.push({ at: body.length, ...unreadable('every comment listed in the review'), context: false });
   const severities = body.split('<!-- severity:').length - 1;
   const rows = found.filter((finding) => finding.kind === 'architecture').length;
   if (severities !== rows) found.push({ at: body.length, ...unreadable('every architecture finding'), context: false });
@@ -107,7 +113,7 @@ function byRabbit(login) {
 
 export function collectFindings(reviews, threads, comments, policy) {
   const rounds = byCodeRabbit(reviews)
-    .filter((review) => fullReview(review) || LOOKS_LIKE_FINDINGS.test(review.body ?? ''))
+    .filter((review) => (review.body ?? '').trim() !== '')
     .sort((a, b) => (a.submitted_at ?? '').localeCompare(b.submitted_at ?? ''));
   const roundOf = new Map(rounds.map((review, index) => [review.id, index + 1]));
   const answers = answersFrom(comments);

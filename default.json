@@ -6,7 +6,6 @@
   "schedule": ["every weekend"],
   "prConcurrentLimit": 10,
   "minimumReleaseAge": "3 days",
-  "minimumReleaseAgeBehaviour": "timestamp-optional",
   "platformAutomerge": false,
   "packageRules": [
     {
