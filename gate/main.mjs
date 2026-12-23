@@ -1,5 +1,5 @@
 import { appendFileSync, readFileSync } from 'node:fs';
-import { ApiFailed, get, post, readPullRequest } from '../lib/github.mjs';
+import { ApiFailed, get, postUntilItWorks, readPullRequest } from '../lib/github.mjs';
 import { judge, report, short } from '../lib/judge.mjs';
 
 const { env } = process;
@@ -16,7 +16,7 @@ function askedFor(event) {
 }
 
 function setStatus(repo, head, state, description) {
-  post(`repos/${repo}/statuses/${head}`, {
+  postUntilItWorks(`repos/${repo}/statuses/${head}`, {
     state,
     context: env['COMMIT_STATUS_CONTEXT'],
     description: [...description].slice(0, MAX_DESCRIPTION).join(''),
@@ -25,10 +25,24 @@ function setStatus(repo, head, state, description) {
   log(`${short(head)} is ${state}: ${description}`);
 }
 
+function couldNotJudge(repo, sha) {
+  setStatus(repo, sha, 'error', `❌ Could not judge ${short(sha)}. Run this again: see Details`);
+}
+
+function firstRead(repo, number, headInEvent) {
+  try {
+    return get(`repos/${repo}/pulls/${String(number)}`);
+  } catch (error) {
+    if (headInEvent?.repo?.full_name === repo) couldNotJudge(repo, headInEvent.sha);
+    throw error;
+  }
+}
+
 function main() {
   const repo = env['GITHUB_REPOSITORY'];
-  const number = askedFor(JSON.parse(readFileSync(env['GITHUB_EVENT_PATH'], 'utf8')));
-  const { state, head } = get(`repos/${repo}/pulls/${String(number)}`);
+  const event = JSON.parse(readFileSync(env['GITHUB_EVENT_PATH'], 'utf8'));
+  const number = askedFor(event);
+  const { state, head } = firstRead(repo, number, event.pull_request?.head);
   if (state !== 'open') return log(`#${String(number)} is ${state}, so it gets no status`);
   if (head.repo?.full_name !== repo) return log(`#${String(number)} comes from a fork, whose token cannot set a status`);
   try {
@@ -40,7 +54,7 @@ function main() {
     setStatus(repo, read.pr.head.sha, result.state, result.description);
   } catch (error) {
     log(`#${String(number)} could not be judged: ${error.message}`);
-    setStatus(repo, head.sha, 'error', `❌ Could not judge ${short(head.sha)}. Run this again: see Details`);
+    couldNotJudge(repo, head.sha);
     process.exitCode = 1;
   }
 }

@@ -25,13 +25,13 @@ else {
 }
 `;
 
-function gate({ event = { pull_request: { number: 7 } }, number = '', pr = {}, reviews = [], missing = [] } = {}) {
+function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { full_name: REPO } } } }, number = '', pr = {}, reviews = [], missing = [] } = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'gate-'));
   writeFileSync(join(folder, 'gh'), FAKE_GH);
   chmodSync(join(folder, 'gh'), 0o755);
   const at = `repos/${REPO}/pulls/7`;
   const answers = {
-    [at]: { number: 7, state: 'open', commits: 1, user: { login: 'dewijones92' }, head: { sha: HEAD, repo: { full_name: REPO } }, ...pr },
+    [at]: { number: 7, state: 'open', commits: 1, user: { login: 'dewijones92' }, base: { ref: 'main' }, head: { sha: HEAD, repo: { full_name: REPO } }, ...pr },
     [`${at}/commits`]: [{ sha: HEAD }],
     [`${at}/reviews`]: reviews,
     [`repos/${REPO}/issues/7/comments`]: [],
@@ -47,6 +47,7 @@ function gate({ event = { pull_request: { number: 7 } }, number = '', pr = {}, r
       PATH: `${folder}:${process.env.PATH}`,
       FAKE_GH_ANSWERS: file('answers.json', JSON.stringify(answers)),
       FAKE_GH_POSTED: posted,
+      GH_RETRY_MS: '1',
       GITHUB_REPOSITORY: REPO,
       GITHUB_EVENT_NAME: 'pull_request',
       GITHUB_EVENT_PATH: file('event.json', JSON.stringify(event)),
@@ -66,7 +67,7 @@ const sound = {
   submitted_at: '2026-12-23T10:00:00Z',
   html_url: 'https://example.test/1',
   commit_id: HEAD,
-  body: encode(newRecord(7, HEAD, 'claude', { summary: 'The change is sound.', findings: [], earlier: [] })),
+  body: encode(newRecord({ number: 7, head: { sha: HEAD }, base: { ref: 'main' } }, 'claude', { summary: 'The change is sound.', findings: [], earlier: [] })),
 };
 
 describe('the gate sets one status on the newest commit', () => {
@@ -85,7 +86,7 @@ describe('the gate sets one status on the newest commit', () => {
   });
 
   it('never leaves an old pass standing when something cannot be read', () => {
-    for (const missing of [`repos/${REPO}/pulls/7/reviews`, `repos/${REPO}/issues/7/comments`, 'graphql']) {
+    for (const missing of [`repos/${REPO}/pulls/7`, `repos/${REPO}/pulls/7/reviews`, `repos/${REPO}/issues/7/comments`, 'graphql']) {
       const { statuses, status } = gate({ reviews: [sound], missing: [missing] });
       expect(status).toBe(1);
       expect(statuses).toMatchObject([{ state: 'error' }]);

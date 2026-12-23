@@ -1,22 +1,58 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { readdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { formSchema, policy } from '../lib/form.mjs';
 
-const MINUTES = 30;
-const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 const schema = JSON.stringify(formSchema);
+const NEVER = ['command(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'];
 
-const COMMANDS = {
-  claude: ({ model, effort }) => [
-    'claude',
-    ['--print', '--restricted', '--strict-mcp-config', '--no-session-persistence', '--tools', 'Read,Grep,Glob'].concat(
-      ['--model', model, '--effort', effort, '--output-format', 'json', '--json-schema', schema],
-    ),
-  ],
-  gemini: ({ model, effort }) => [
-    'agy',
-    ['--mode', 'plan', '--model', `${model}-${effort}`, '--output-format', 'json', '--json-schema', schema, '--print'],
-  ],
+export function everythingBeside(folder) {
+  const parent = dirname(folder);
+  if (parent === folder) return [];
+  return [
+    ...everythingBeside(parent),
+    ...readdirSync(parent)
+      .filter((name) => name !== basename(folder))
+      .map((name) => join(parent, name)),
+  ];
+}
+
+function denyRules(folder) {
+  const file = join(folder, 'antigravity-settings.json');
+  const deny = [...NEVER, ...everythingBeside(folder).map((path) => `read_file(${path})`)];
+  writeFileSync(file, JSON.stringify({ permissions: { deny } }));
+  return file;
+}
+
+const REVIEWERS = {
+  claude: {
+    command: 'claude',
+    args: ({ model, effort }) => [
+      ...['--print', '--restricted', '--strict-mcp-config', '--no-session-persistence', '--tools', 'Read,Grep,Glob'],
+      ...['--model', model, '--effort', effort, '--output-format', 'json', '--json-schema', schema],
+    ],
+    forget: () => undefined,
+  },
+  gemini: {
+    command: 'agy',
+    args: ({ model, effort }, folder, prompt) => [
+      ...['--mode', 'plan', '--model', `${model}-${effort}`, '--output-format', 'json', '--json-schema', schema],
+      ...['--settings', denyRules(folder), '--print', prompt],
+    ],
+    forget: ({ conversation_id: id }) => id && spawnSync('agy', ['conversations', 'clean', '--yes', id], { timeout: 30_000 }),
+  },
 };
+
+let running = null;
+
+export function stopReviewer() {
+  if (!running) return;
+  try {
+    process.kill(-running.pid, 'SIGKILL');
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+  }
+}
 
 export function familyFrom(env) {
   if (env['ANTIGRAVITY_AGENT']) return 'gemini';
@@ -24,28 +60,51 @@ export function familyFrom(env) {
   return null;
 }
 
-export function formFrom(output) {
+export function answerFrom(output) {
   const start = output.indexOf('{"');
   if (start < 0) throw new Error(`the reviewer gave no answer: ${output.trim().slice(0, 300)}`);
-  const answer = JSON.parse(output.slice(start));
+  return JSON.parse(output.slice(start));
+}
+
+export function formFrom(answer) {
   if (answer.is_error) throw new Error(`the reviewer stopped: ${String(answer.result).slice(0, 300)}`);
   if (!answer.structured_output) throw new Error('the reviewer did not fill in the form');
   return answer.structured_output;
 }
 
-export function askReviewer(family, prompt, folder) {
-  const [command, args] = COMMANDS[family](policy.reviewers[family]);
-  const viaArgument = family === 'gemini';
-  const result = spawnSync(command, viaArgument ? [...args, prompt] : args, {
-    cwd: folder,
-    encoding: 'utf8',
-    input: viaArgument ? '' : prompt,
-    maxBuffer: MAX_OUTPUT_BYTES,
-    timeout: MINUTES * 60_000,
-    killSignal: 'SIGKILL',
+function outputOf(command, args, { cwd, input, timeout }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    running = child;
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      stopReviewer();
+    }, timeout);
+    const out = [];
+    const err = [];
+    child.stdout.on('data', (chunk) => out.push(chunk));
+    child.stderr.on('data', (chunk) => err.push(chunk));
+    child.stdin.on('error', () => undefined);
+    child.on('error', reject);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      running = null;
+      const said = Buffer.concat(out).toString('utf8');
+      if (late) reject(new Error(`${command} took too long and was stopped`));
+      else if (code !== 0 && !said.includes('{"'))
+        reject(new Error(`${command} failed (${String(code)}): ${(Buffer.concat(err).toString('utf8') || said).trim().slice(0, 300)}`));
+      else resolve(said);
+    });
+    child.stdin.end(input);
   });
-  if (result.error) throw new Error(`${command} did not finish: ${result.error.message}`);
-  if (result.status !== 0 && !result.stdout.includes('{"'))
-    throw new Error(`${command} failed (${String(result.status)}): ${(result.stderr || result.stdout).trim().slice(0, 300)}`);
-  return formFrom(result.stdout);
+}
+
+export async function askReviewer(family, prompt, folder, timeout) {
+  if (timeout <= 0) throw new Error('there is no time left');
+  const { command, args, forget } = REVIEWERS[family];
+  const input = family === 'gemini' ? '' : prompt;
+  const answer = answerFrom(await outputOf(command, args(policy.reviewers[family], folder, prompt), { cwd: folder, input, timeout }));
+  forget(answer);
+  return formFrom(answer);
 }

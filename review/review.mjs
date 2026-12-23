@@ -1,15 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { parseArgs } from 'node:util';
 import { encode, formSchema, newRecord, policy, problems } from '../lib/form.mjs';
-import { post, readPullRequest } from '../lib/github.mjs';
-import { judge, plain, short } from '../lib/judge.mjs';
-import { askReviewer, familyFrom } from './reviewers.mjs';
+import { postOnce, readPullRequest } from '../lib/github.mjs';
+import { judge, plain, reviewedAsAsked, short } from '../lib/judge.mjs';
+import { askReviewer, familyFrom, stopReviewer } from './reviewers.mjs';
 
 const TRIES = 2;
 const MAX_BODY = 60_000;
+const GIT_TIMEOUT_MS = 180_000;
+const REVIEW_TIMEOUT_MS = 8 * 60_000;
+const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--again] [--dry-run]';
 
 function log(message) {
@@ -17,12 +20,19 @@ function log(message) {
 }
 
 function sh(command, args, cwd) {
-  return execFileSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  return execFileSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], timeout: GIT_TIMEOUT_MS }).trim();
+}
+
+export function toJudge(findings) {
+  const fromReviews = findings.filter((finding) => finding.round > 0);
+  return {
+    open: fromReviews.filter((finding) => !finding.settled),
+    answered: fromReviews.filter((finding) => finding.settled && finding.unchecked),
+  };
 }
 
 export function request(pr, { rounds, findings }) {
-  const open = findings.filter((finding) => finding.round > 0 && !finding.settled);
-  const answered = findings.filter((finding) => finding.round > 0 && finding.settled && finding.round === rounds.length);
+  const { open, answered } = toJudge(findings);
   const describe = (finding) =>
     [
       `### ${finding.id} (${finding.severity}) ${finding.file}:${String(finding.line)}`,
@@ -40,18 +50,20 @@ export function request(pr, { rounds, findings }) {
   ].join('\n\n');
 }
 
-function prepare(repo, pr, result, folder) {
+export function prepare(repo, pr, result, folder) {
   const code = join(folder, 'code');
   sh('gh', ['repo', 'clone', repo, code, '--', '--quiet', '--no-checkout', '--filter=blob:none']);
   const git = (...args) => sh('git', args, code);
   git('fetch', '--quiet', 'origin', `refs/pull/${String(pr.number)}/head`);
   git('checkout', '--quiet', '--detach', pr.head.sha);
+  const diff = (...args) => git('diff', '--no-color', '--no-ext-diff', '--no-textconv', ...args);
   const leftOut = ['--', '.', ...policy.leftOutOfTheDiff.map((pattern) => `:(exclude,glob)**/${pattern}`)];
   const save = (name, from) =>
-    writeFileSync(join(folder, name), `${git('diff', '--stat', from, pr.head.sha)}\n\n${git('diff', from, pr.head.sha, ...leftOut)}\n`);
+    writeFileSync(join(folder, name), `${diff('--stat', from, pr.head.sha)}\n\n${diff(from, pr.head.sha, ...leftOut)}\n`);
   const start = git('merge-base', `origin/${pr.base.ref}`, pr.head.sha);
   save('change.diff', start);
-  const last = result.rounds.at(-1)?.commit;
+  const last = result.rounds.findLast((round) => reviewedAsAsked(round) && round.commit !== pr.head.sha && round.record.base === pr.base.ref)?.commit;
+  if (!last && result.rounds.length > 0) save('since-last-review.diff', start);
   if (last) {
     try {
       git('fetch', '--quiet', 'origin', last);
@@ -64,6 +76,16 @@ function prepare(repo, pr, result, folder) {
   writeFileSync(join(folder, 'request.md'), request(pr, result));
 }
 
+export function wrongEarlier(form, findings) {
+  const { open, answered } = toJudge(findings);
+  const asked = [...open, ...answered].map((finding) => finding.id);
+  const told = form.earlier.map((entry) => entry.id);
+  return [
+    ...asked.filter((id) => told.filter((other) => other === id).length !== 1).map((id) => `form.earlier: judge ${id} exactly once`),
+    ...told.filter((id) => !asked.includes(id)).map((id) => `form.earlier: request.md does not list ${id}`),
+  ];
+}
+
 export function wrongPlaces(form, code) {
   return form.findings.flatMap(({ file, line }, index) => {
     const path = join(code, normalize(file));
@@ -74,15 +96,16 @@ export function wrongPlaces(form, code) {
   });
 }
 
-function review(family, folder) {
+async function review(family, folder, findings) {
+  const deadline = Date.now() + REVIEW_TIMEOUT_MS;
   const prompt = readFileSync(new URL('./prompt.md', import.meta.url), 'utf8');
   let wrong = [];
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     const again = wrong.length > 0 ? `\n\nYour last answer was refused. Fix this and answer again:\n- ${wrong.join('\n- ')}` : '';
     try {
-      const form = askReviewer(family, prompt + again, folder);
+      const form = await askReviewer(family, prompt + again, folder, deadline - Date.now());
       wrong = problems(form, formSchema);
-      if (wrong.length === 0) wrong = wrongPlaces(form, join(folder, 'code'));
+      if (wrong.length === 0) wrong = [...wrongPlaces(form, join(folder, 'code')), ...wrongEarlier(form, findings)];
       if (wrong.length === 0) return form;
     } catch (error) {
       wrong = [error.message];
@@ -98,7 +121,7 @@ export function bodyFor(record, round) {
   const told = findings.map((finding, index) =>
     [
       `### \`r${String(round)}#${String(index + 1)}\` ${finding.severity}: ${plain(finding.title)}`,
-      `\`${finding.file.replaceAll('`', '')}:${String(finding.line)}\``,
+      `\`${plain(finding.file).replaceAll('`', '')}:${String(finding.line)}\``,
       plain(finding.why),
       `**Fix:** ${plain(finding.fix)}`,
     ].join('\n\n'),
@@ -125,7 +148,7 @@ function tell(number, result) {
     );
 }
 
-export function run(args) {
+export async function run(args) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -145,18 +168,25 @@ export function run(args) {
     return tell(number, before);
   }
   const { name, effort } = policy.reviewers[family];
-  const folder = mkdtempSync(join(tmpdir(), 'review-pr-'));
+  const folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
+  const cleanUp = () => rmSync(folder, { recursive: true, force: true });
+  for (const [signal, code] of Object.entries(SIGNALS))
+    process.once(signal, () => {
+      stopReviewer();
+      cleanUp();
+      process.exit(code);
+    });
   try {
     prepare(repo, pr, before, folder);
     log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(pr.head.sha)}, round ${String(before.rounds.length + 1)}. This takes a few minutes`);
     const started = Date.now();
-    const record = newRecord(number, pr.head.sha, family, review(family, folder));
+    const record = newRecord(pr, family, await review(family, folder, before.findings));
     log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s with ${String(record.form.findings.length)} finding(s)`);
-    const body = bodyFor(record, before.rounds.length + 1);
-    if (values['dry-run']) return console.log(body);
-    post(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body });
+    if (values['dry-run']) return console.log(bodyFor(record, before.rounds.length + 1));
+    const body = bodyFor(record, judge(readPullRequest(repo, number)).rounds.length + 1);
+    postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body });
     tell(number, judge(readPullRequest(repo, number)));
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    cleanUp();
   }
 }
