@@ -1,11 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { parseArgs } from 'node:util';
-import { HEADING, encode, formSchema, newRecord, policy, problems } from '../lib/form.mjs';
+import { namesFor } from '../lib/evidence.mjs';
+import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, policy, problems, withoutMarkers } from '../lib/form.mjs';
 import { postOnce, readPullRequest } from '../lib/github.mjs';
-import { judge, plain, reviewedAsAsked, short } from '../lib/judge.mjs';
+import { inCell, judge, plain, reviewedAsAsked, short } from '../lib/judge.mjs';
+import { log } from './log.mjs';
+import { findProof } from './proof.mjs';
 import { askReviewer, familyFrom, stopReviewer } from './reviewers.mjs';
 
 const TRIES = 2;
@@ -15,10 +18,6 @@ const GIT_TIMEOUT_MS = 180_000;
 const REVIEW_TIMEOUT_MS = 8 * 60_000;
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--again] [--dry-run] [--any-author]';
-
-function log(message) {
-  console.error(`dewidebug review-pr: ${message}`);
-}
 
 function sh(command, args, cwd) {
   return execFileSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], timeout: GIT_TIMEOUT_MS }).trim();
@@ -55,7 +54,7 @@ export function request(pr, { rounds, findings }) {
   ].join('\n\n');
 }
 
-export function prepare(repo, pr, result, folder) {
+function checkOut(repo, pr, folder) {
   const code = join(folder, 'code');
   sh('gh', ['repo', 'clone', repo, code, '--', '--quiet', '--no-checkout', '--filter=blob:none']);
   const git = (...args) => sh('git', args, code);
@@ -68,6 +67,11 @@ export function prepare(repo, pr, result, folder) {
   const start = git('merge-base', `origin/${pr.base.ref}`, pr.head.sha);
   if (start === pr.head.sha) throw new Error(`#${String(pr.number)} has nothing that ${pr.base.ref} does not have already`);
   save('change.diff', start);
+  return { git, save, start };
+}
+
+export function prepare(repo, pr, result, folder) {
+  const { git, save, start } = checkOut(repo, pr, folder);
   const last = result.rounds.findLast((round) => reviewedAsAsked(round) && round.commit !== pr.head.sha && round.record.base === pr.base.ref)?.commit;
   if (!last && result.rounds.length > 0) save('since-last-review.diff', start);
   if (last) {
@@ -80,17 +84,33 @@ export function prepare(repo, pr, result, folder) {
     }
   }
   writeFileSync(join(folder, 'request.md'), request(pr, result));
+  if (result.evidence) writeFileSync(join(folder, 'claims.md'), `# What the author says and will prove\n\n${result.evidence.text}\n`);
   copyFileSync(new URL('../working-rules.md', import.meta.url), join(folder, 'working-rules.md'));
+}
+
+function prepareEvidence(repo, pr, claims, files, folder) {
+  checkOut(repo, pr, folder);
+  mkdirSync(join(folder, 'evidence'));
+  for (const { name, content } of files) writeFileSync(join(folder, 'evidence', name), content);
+  const told = claims.map(({ id, kind, text }) => `## ${id} (${kind})\n\n${text}\n\nFile: evidence/${files.find((file) => file.id === id).name}`);
+  writeFileSync(join(folder, 'claims.md'), `# Claims about: ${pr.title}\n\n${told.join('\n\n')}\n`);
+}
+
+function onceEach(entries, asked, where, source) {
+  const told = entries.map((entry) => entry.id);
+  return [
+    ...asked.filter((id) => told.filter((other) => other === id).length !== 1).map((id) => `${where}: judge ${id} exactly once`),
+    ...told.filter((id) => !asked.includes(id)).map((id) => `${where}: ${source} does not list ${id}`),
+  ];
 }
 
 export function wrongEarlier(form, findings) {
   const { open, answered } = toJudge(findings);
-  const asked = [...open, ...answered].map((finding) => finding.id);
-  const told = form.earlier.map((entry) => entry.id);
-  return [
-    ...asked.filter((id) => told.filter((other) => other === id).length !== 1).map((id) => `form.earlier: judge ${id} exactly once`),
-    ...told.filter((id) => !asked.includes(id)).map((id) => `form.earlier: request.md does not list ${id}`),
-  ];
+  return onceEach(form.earlier, [...open, ...answered].map((finding) => finding.id), 'form.earlier', 'request.md');
+}
+
+export function wrongClaims(form, claims) {
+  return onceEach(form.claims, claims.map((claim) => claim.id), 'form.claims', 'claims.md');
 }
 
 export function wrongPlaces(form, code) {
@@ -105,18 +125,53 @@ export function wrongPlaces(form, code) {
   });
 }
 
-async function review(pr, round, family, folder, findings) {
+export function promptFrom(name) {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+  return read(name).replace('{{safety.md}}', () => read('safety.md').trim());
+}
+
+function codeReview({ repo, pr, before, family, folder }) {
+  const round = before.rounds.length + 1;
+  return {
+    kind: 'review',
+    what: `the code, round ${String(round)}`,
+    prompt: 'prompt.md',
+    schema: formSchema,
+    prepare: () => prepare(repo, pr, before, folder),
+    wrongIn: (form) => [...wrongPlaces(form, join(folder, 'code')), ...wrongEarlier(form, before.findings)],
+    recordOf: (form) => newRecord(pr, round, family, form, before.evidence?.text),
+    bodyOf: bodyFor,
+    postedIn: (result) => result.rounds.length,
+  };
+}
+
+function evidenceReview({ repo, pr, before, family, folder, files }) {
+  const { claims, text } = before.evidence;
+  return {
+    kind: 'evidence',
+    what: `the evidence for ${claims.map((claim) => claim.id).join(', ')}`,
+    prompt: 'evidence.md',
+    schema: evidenceSchema,
+    prepare: () => prepareEvidence(repo, pr, claims, files, folder),
+    wrongIn: (form) => wrongClaims(form, claims),
+    recordOf: (form) => newJudgement(pr, family, form, text, [...new Set(files.map((file) => file.artifact))]),
+    bodyOf: (record) => evidenceBody(record, claims, files),
+    postedIn: (result) => result.evidence?.judgements.length,
+  };
+}
+
+async function fillIn(job, family, folder) {
   const deadline = Date.now() + REVIEW_TIMEOUT_MS;
-  const prompt = readFileSync(new URL('./prompt.md', import.meta.url), 'utf8');
+  const prompt = promptFrom(job.prompt);
   let wrong = [];
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     const again = wrong.length > 0 ? `\n\nYour last answer was refused. Fix this and answer again:\n- ${wrong.join('\n- ')}` : '';
     try {
-      const form = await askReviewer(family, prompt + again, folder, deadline - Date.now());
-      wrong = problems(form, formSchema);
-      if (wrong.length === 0) wrong = [...wrongPlaces(form, join(folder, 'code')), ...wrongEarlier(form, findings)];
-      const record = wrong.length === 0 ? newRecord(pr, round, family, form) : null;
-      if (record && encode(record).length > MAX_FORM) wrong = ['form is too long to post: keep the worst findings and shorten the texts'];
+      const form = await askReviewer(family, { prompt: prompt + again, schema: job.schema, folder, timeout: deadline - Date.now() });
+      wrong = problems(form, job.schema);
+      if (wrong.length === 0) wrong = job.wrongIn(form);
+      const record = wrong.length === 0 ? job.recordOf(form) : null;
+      if (record && encode(record, job.kind).length > MAX_FORM) wrong = ['form is too long to post: keep the worst findings and shorten the texts'];
       if (wrong.length === 0) return record;
     } catch (error) {
       wrong = [error.message];
@@ -124,6 +179,21 @@ async function review(pr, round, family, folder, findings) {
     log(`attempt ${String(attempt)} of ${String(TRIES)} was refused: ${wrong.join('; ')}`);
   }
   throw new Error('no usable review, so nothing was posted');
+}
+
+function bodyWith(shown, form) {
+  return `${[...withoutMarkers(shown)].slice(0, Math.max(0, MAX_BODY - form.length)).join('')}\n\n${form}`;
+}
+
+export function evidenceBody(record, claims, files) {
+  const { name, effort } = policy.reviewers[record.reviewer.family];
+  const rows = claims.map(({ id, kind, text }) => {
+    const { proven, why } = record.form.claims.find((entry) => entry.id === id);
+    const file = files.find((one) => one.id === id);
+    return `| ${proven ? '✅' : '❌'} | \`${id}\` (${kind}): ${inCell(text)} | ${inCell(why)} [${file.name}](${file.url}) |`;
+  });
+  const shown = [`${EVIDENCE_HEADING}${name} (${effort}) judged ${short(record.commit)}`, ['| | Claim | What the file from CI shows |', '|---|---|---|', ...rows].join('\n')];
+  return bodyWith(shown.join('\n\n'), encode(record, 'evidence'));
 }
 
 export function bodyFor(record) {
@@ -145,19 +215,44 @@ export function bodyFor(record) {
     ...(told.length > 0 ? told : ['✅ No new findings.']),
     ...(checked.length > 0 ? [`### Earlier findings\n\n${checked.join('\n')}`] : []),
   ].join('\n\n');
-  const form = encode(record);
-  return `${[...shown].slice(0, Math.max(0, MAX_BODY - form.length)).join('')}\n\n${form}`;
+  return bodyWith(shown, encode(record));
 }
 
 function tell(number, result) {
   console.log(result.description);
   for (const finding of result.blocking)
     console.log(`\n${finding.id} (${finding.level})${finding.file ? ` ${finding.file}:${String(finding.line)}` : ''}: ${finding.title}${finding.why ? `\n  Why: ${finding.why}\n  Fix: ${finding.fix}` : `\n  ${finding.url}`}`);
-  if (result.blocking.length > 0)
+  const unproven = result.blocking.filter((finding) => finding.level === 'claim');
+  if (unproven.length > 0)
+    console.log(
+      '\nA comment cannot settle a claim that is not proven. Fix the code or the test and push, run its CI job again, or correct the claim in the\n' +
+        `description. Then run review-pr ${String(number)} again.`,
+    );
+  if (result.blocking.length > unproven.length)
     console.log(
       `\nCheck each one against the code first. If it is right, fix it, push, and run review-pr ${String(number)} again.\n` +
         `If it is not, comment on the pull request with the id and the reason: "r1#2: not doing this, because …".`,
     );
+}
+
+function proofFor(repo, pr, { claims, judged }) {
+  const run = `review-pr ${String(pr.number)}`;
+  const head = short(pr.head.sha);
+  const { files, missing, running, runs } = findProof(repo, pr.head.sha, claims);
+  const going = `CI is still running (${running.map(({ name, url }) => `${name}: ${url}`).join(', ')})`;
+  if (judged && files.every((file) => judged.record.artifacts.includes(file.artifact)))
+    return { wait: `The evidence for ${head} is judged already, and there is no newer file.${running.length > 0 ? ` ⏳ ${going}.` : ''}` };
+  if (missing.length === 0) return { files };
+  const none = missing.map((claim) => `${claim.id} (${namesFor(claim).join(' or ')})`).join(', ');
+  if (running.length > 0) return { wait: `⏳ ${going}, with no file yet for ${none}. Run ${run} again when it is done.` };
+  return { wait: `❌ ${runs > 0 ? 'CI is done, but there is' : `CI has not run on ${head}, so there is`} no file for ${none}. Add the step that makes it, push, and run ${run} again.` };
+}
+
+function movedOn(then, now, postedIn) {
+  if (now.pr.head.sha !== then.pr.head.sha) return 'a new commit was pushed';
+  if (now.pr.base.ref !== then.pr.base.ref) return 'the base branch changed';
+  if (now.result.evidence?.text !== then.result.evidence?.text) return 'the claims were edited';
+  return postedIn(now.result) !== postedIn(then.result) ? 'another review was posted' : null;
 }
 
 export async function run(args) {
@@ -175,7 +270,12 @@ export async function run(args) {
   const { pr } = read;
   const before = judge(read);
   if (pr.state !== 'open' && !values['dry-run']) throw new Error(`${repo}#${String(number)} is ${pr.state}`);
-  if (before.reviewed && !values.again) {
+  const { evidence } = before;
+  if (evidence?.problems.length > 0)
+    throw new Error(`${repo} asks for evidence. Put this right in the description of #${String(number)} first, then run review-pr ${String(number)} again:\n- ${evidence.problems.join('\n- ')}`);
+  const reviewing = !before.reviewed || values.again;
+  const unproven = evidence?.claims.length > 0 && (!evidence.judged || evidence.verdicts.some((verdict) => !verdict.settled));
+  if (!reviewing && !unproven) {
     log(`${short(pr.head.sha)} is reviewed already; add --again for another review of the same commit`);
     return tell(number, before);
   }
@@ -184,6 +284,11 @@ export async function run(args) {
       `${repo}#${String(number)} is by ${pr.user?.login ?? 'someone unknown'}, not by the owner, so it is not reviewed. ` +
         'Agents: do not add --any-author unless the owner asked for this review.',
     );
+  const proof = reviewing ? null : proofFor(repo, pr, evidence);
+  if (proof?.wait) {
+    tell(number, before);
+    return console.log(`\n${proof.wait}`);
+  }
   const { name, effort } = policy.reviewers[family];
   const folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
   const cleanUp = () => rmSync(folder, { recursive: true, force: true });
@@ -194,24 +299,18 @@ export async function run(args) {
       process.exit(code);
     });
   try {
-    prepare(repo, pr, before, folder);
-    const round = before.rounds.length + 1;
-    log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(pr.head.sha)}, round ${String(round)}. This takes a few minutes`);
+    const context = { repo, pr, before, family, folder, files: proof?.files };
+    const job = proof ? evidenceReview(context) : codeReview(context);
+    job.prepare();
+    log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(pr.head.sha)}: ${job.what}. This takes a few minutes`);
     const started = Date.now();
-    const record = await review(pr, round, family, folder, before.findings);
-    log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s with ${String(record.form.findings.length)} finding(s)`);
-    if (values['dry-run']) return console.log(bodyFor(record));
+    const record = await fillIn(job, family, folder);
+    log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s`);
+    if (values['dry-run']) return console.log(job.bodyOf(record));
     const now = readPullRequest(repo, number);
-    const moved =
-      now.pr.head.sha !== pr.head.sha
-        ? 'a new commit was pushed'
-        : now.pr.base.ref !== pr.base.ref
-          ? 'the base branch changed'
-          : judge(now).rounds.length !== before.rounds.length
-            ? 'another review was posted'
-            : null;
+    const moved = movedOn({ pr, result: before }, { pr: now.pr, result: judge(now) }, job.postedIn);
     if (moved) throw new Error(`${moved} during this review, so it was not posted. Run review-pr ${String(number)} again`);
-    postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body: bodyFor(record) });
+    postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body: job.bodyOf(record) });
     tell(number, judge(readPullRequest(repo, number)));
   } finally {
     cleanUp();

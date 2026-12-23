@@ -1,0 +1,24 @@
+name: Evidence
+description: Checks and uploads the files that show the claims of a pull request, one file for each claim, named after its id
+inputs:
+  folder:
+    description: The folder that holds the files
+    required: false
+    default: evidence
+runs:
+  using: composite
+  steps:
+    - name: Check the files
+      id: check
+      shell: bash
+      env:
+        EVIDENCE_FOLDER: ${{ inputs.folder }}
+      run: node "$GITHUB_ACTION_PATH/main.mjs"
+    - name: Upload them
+      if: steps.check.outputs.name
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.check.outputs.name }}
+        path: ${{ inputs.folder }}
+        if-no-files-found: error
+        retention-days: ${{ steps.check.outputs.days }}

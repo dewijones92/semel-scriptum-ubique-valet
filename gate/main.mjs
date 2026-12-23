@@ -40,13 +40,13 @@ function firstRead(repo, number, headInEvent) {
 }
 
 function settledRead(repo, number) {
-  const seen = ({ head, base, state }, onHead) =>
-    JSON.stringify([head.sha, base.ref, state, onHead.map((other) => [other.number, other.state, other.head.sha]).sort()]);
+  const seen = ({ head, base, state, body }, onHead, evidence) =>
+    JSON.stringify([head.sha, base.ref, state, evidence && body, onHead.map((other) => [other.number, other.state, other.head.sha]).sort()]);
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     const read = readPullRequest(repo, number);
     const result = judge(read);
     const now = get(`repos/${repo}/pulls/${String(number)}`);
-    if (seen(read.pr, read.onHead) === seen(now, sharingHead(repo, now.head.sha))) return { read, result };
+    if (seen(read.pr, read.onHead, read.evidence) === seen(now, sharingHead(repo, now.head.sha), read.evidence)) return { read, result };
     log(`#${String(number)} changed while it was judged, attempt ${String(attempt)} of ${String(TRIES)}`);
   }
   throw new Error('it kept changing while it was judged');

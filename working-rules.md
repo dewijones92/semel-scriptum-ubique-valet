@@ -24,7 +24,11 @@ The rules for agents in all my repositories, so that no repository repeats them.
   step. Start a separate one only for unrelated work, or for something urgent.
 - **One builds, another reviews.** Run `review-pr <number>` after you open it and after each push. Check each finding against
   the code, then fix it or say why not. [How that works](README.md).
-- **Run the quick checks before you push**, and leave the slow ones to CI. Then watch CI to its end, and fix a red run first.
+- **Say what is true now, and let CI prove it**, where the repository has a `.github/evidence.json`. Write the claims when you
+  open the pull request, and add the test or screenshot step that proves each one. [How that works](README.md).
+- **Screenshots and logs hold only test data.** In a public repository anyone can see them.
+- **Leave builds, tests and linting to CI on a machine that is not meant for them**, such as the Raspberry Pi. Elsewhere, quick
+  checks before a push are welcome. Then watch CI to its end, and fix a red run first.
 - **Merge your own when every check is green**, unless the owner asked to see it first. Watch the deploy to its end too.
 - **Never weaken a gate to get past it.** Rulesets and required checks are the owner's to change. If a check is stuck or
   broken, say so and stop there.

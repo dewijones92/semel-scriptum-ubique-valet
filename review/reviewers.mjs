@@ -1,9 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { formSchema, policy } from '../lib/form.mjs';
+import { policy } from '../lib/form.mjs';
 
-const schema = JSON.stringify(formSchema);
 const NEVER = ['command(*)', 'write_file(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'];
 
 export function everythingBeside(folder) {
@@ -27,7 +26,7 @@ function denyRules(folder) {
 const REVIEWERS = {
   claude: {
     command: 'claude',
-    args: ({ model, effort }) => [
+    args: ({ model, effort }, { schema }) => [
       ...['--print', '--restricted', '--strict-mcp-config', '--no-session-persistence', '--tools', 'Read,Grep,Glob,WebSearch,WebFetch'],
       ...['--allowedTools', 'WebSearch,WebFetch'],
       ...['--model', model, '--effort', effort, '--output-format', 'json', '--json-schema', schema],
@@ -36,7 +35,7 @@ const REVIEWERS = {
   },
   gemini: {
     command: 'agy',
-    args: ({ model, effort }, folder, prompt) => [
+    args: ({ model, effort }, { schema, folder, prompt }) => [
       ...['--mode', 'plan', '--model', `${model}-${effort}`, '--output-format', 'json', '--json-schema', schema],
       ...['--settings', denyRules(folder), '--print', prompt],
     ],
@@ -101,11 +100,12 @@ function outputOf(command, args, { cwd, input, timeout }) {
   });
 }
 
-export async function askReviewer(family, prompt, folder, timeout) {
+export async function askReviewer(family, { prompt, schema, folder, timeout }) {
   if (timeout <= 0) throw new Error('there is no time left');
   const { command, args, forget } = REVIEWERS[family];
   const input = family === 'gemini' ? '' : prompt;
-  const answer = answerFrom(await outputOf(command, args(policy.reviewers[family], folder, prompt), { cwd: folder, input, timeout }));
+  const asked = args(policy.reviewers[family], { schema: JSON.stringify(schema), folder, prompt });
+  const answer = answerFrom(await outputOf(command, asked, { cwd: folder, input, timeout }));
   forget(answer);
   return formFrom(answer);
 }

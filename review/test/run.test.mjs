@@ -1,0 +1,179 @@
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { run } from '../review.mjs';
+
+const REPO = 'owner/repo';
+const PNG = '89504e470d0a1a0a0001';
+const BODY = '## 📸 Evidence\n\n- badge-shows (screenshot): The lock badge shows on the player';
+const before = { ...process.env };
+
+const FAKE_GH = `#!/usr/bin/env node
+const { execFileSync } = require('node:child_process');
+const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === 'repo') {
+  execFileSync('git', ['clone', '--quiet', '--no-checkout', process.env.FAKE_REPO, args[3]]);
+  process.exit(0);
+}
+const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
+const input = readFileSync(0, 'utf8');
+const path = args.find((arg) => arg.startsWith('repos/') || arg === 'graphql').split('?')[0];
+if (args.includes('POST')) {
+  const posted = JSON.parse(input);
+  const id = world.reviews.length + 1;
+  world.reviews.push({ id, author_association: 'OWNER', submitted_at: new Date().toISOString(), html_url: 'https://example.test/' + id, commit_id: posted.commit_id, body: posted.body });
+  writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
+  console.log('{}');
+} else if (path.endsWith('/zip')) process.stdout.write(Buffer.from(world.zip, 'base64'));
+else if (path.endsWith('/evidence.json') && !world.evidence) {
+  console.error('gh: Not Found (HTTP 404)');
+  process.exit(1);
+} else console.log(JSON.stringify(path === 'graphql' ? { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }
+  : path.endsWith('/reviews') ? world.reviews
+  : path.endsWith('/artifacts') ? { artifacts: world.artifacts }
+  : path.endsWith('/runs') ? { workflow_runs: world.runs }
+  : path.endsWith('/pulls/7') ? world.pr
+  : path.endsWith('/evidence.json') ? { type: 'file' }
+  : []));
+`;
+
+const FAKE_CLAUDE = `#!/usr/bin/env node
+const { appendFileSync, existsSync, readFileSync } = require('node:fs');
+const prompt = readFileSync(0, 'utf8');
+const seen = (name) => (existsSync(name) ? readFileSync(name).toString('hex') : null);
+const claims = existsSync('claims.md') ? readFileSync('claims.md', 'utf8') : null;
+appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/badge-shows.png'), request: existsSync('request.md') }) + '\\n');
+const { proven } = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
+const form = prompt.startsWith('# Judge the evidence')
+  ? { claims: [{ id: 'badge-shows', proven, why: 'The picture shows what it shows.' }] }
+  : { summary: 'The change is sound.', findings: [], earlier: [] };
+console.log(JSON.stringify({ is_error: false, structured_output: form }));
+`;
+
+let folder;
+let world;
+let said;
+
+function save(over) {
+  world = { ...JSON.parse(readFileSync(process.env.FAKE_WORLD, { encoding: 'utf8', flag: 'a+' }) || '{}'), ...over };
+  writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
+}
+
+const reviews = () => JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8')).reviews;
+const asked = () => (existsSync(process.env.FAKE_ASKED) ? readFileSync(process.env.FAKE_ASKED, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
+
+async function reviewPr(...args) {
+  said = [];
+  await run(['7', '--repo', REPO, '--with', 'claude', ...args]);
+  return said.join('\n');
+}
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), 'run-'));
+  const repo = join(folder, 'repo');
+  mkdirSync(repo);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: repo, encoding: 'utf8' }).trim();
+  git('init', '--quiet', '-b', 'main');
+  git('commit', '--quiet', '--allow-empty', '-m', 'base');
+  git('switch', '--quiet', '-c', 'work');
+  writeFileSync(join(repo, 'a.txt'), 'a\n');
+  git('add', '.');
+  git('commit', '--quiet', '-m', 'a');
+  git('update-ref', 'refs/pull/7/head', 'HEAD');
+  const sha = git('rev-parse', 'HEAD');
+  git('switch', '--quiet', 'main');
+  for (const [name, text] of [['gh', FAKE_GH], ['claude', FAKE_CLAUDE]]) {
+    writeFileSync(join(folder, name), text);
+    chmodSync(join(folder, name), 0o755);
+  }
+  Object.assign(process.env, { PATH: `${folder}:${process.env.PATH}`, FAKE_REPO: repo, FAKE_WORLD: join(folder, 'world.json'), FAKE_ASKED: join(folder, 'asked') });
+  const home = { full_name: REPO };
+  save({
+    evidence: true,
+    proven: true,
+    reviews: [],
+    pr: { number: 7, title: 'feat: a badge', body: BODY, state: 'open', commits: 1, author_association: 'OWNER', user: { login: 'someone' }, base: { ref: 'main' }, head: { sha, repo: home } },
+    runs: [{ id: 1, name: 'CI', head_sha: sha, status: 'completed', conclusion: 'success', html_url: 'https://example.test/runs/1', repository: home, head_repository: home }],
+    artifacts: [{ id: 10, name: 'evidence-test-1', size_in_bytes: 100, expired: false, created_at: '2026-12-23T10:00:00Z' }],
+    zip: storedZip('badge-shows.png', Buffer.from(PNG, 'hex')).toString('base64'),
+  });
+  vi.spyOn(console, 'log').mockImplementation((line) => said.push(line));
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  process.env = { ...before };
+});
+
+function storedZip(name, content) {
+  const title = Buffer.from(name);
+  const local = Buffer.alloc(30);
+  local.writeUInt16LE(title.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt32LE(content.length, 20);
+  central.writeUInt16LE(title.length, 28);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(local.length + title.length + content.length, 16);
+  return Buffer.concat([local, title, content, central, title, end]);
+}
+
+describe('review-pr does whatever is next', () => {
+  it('reviews the code, then judges the claims with their files, then has nothing left to do', async () => {
+    expect(await reviewPr()).toContain('1 claim not judged');
+    expect(asked()).toMatchObject([{ claims: expect.stringContaining('badge-shows (screenshot)'), picture: null, request: true }]);
+    expect(await reviewPr()).toContain('✅ Nothing left to deal with (round 1, 1 claim proven)');
+    expect(asked()[1]).toMatchObject({ claims: expect.stringContaining('evidence/badge-shows.png'), picture: PNG, request: false });
+    expect(reviews().at(-1).body).toMatch(/## 📸 Evidence: [\s\S]*✅[\s\S]*\[badge-shows\.png\]\(https:\/\/example\.test\/runs\/1\)/);
+    expect(await reviewPr()).toContain('✅');
+    expect(asked()).toHaveLength(2);
+  });
+
+  it('is told apart from today only by the switch', async () => {
+    save({ evidence: false });
+    expect(await reviewPr()).toContain('✅ Nothing left to deal with (round 1)');
+    expect(asked()).toMatchObject([{ claims: null }]);
+    expect(await reviewPr()).toContain('✅');
+    expect(asked()).toHaveLength(1);
+  });
+
+  it('spends no review on a description without claims', async () => {
+    save({ pr: { ...world.pr, body: 'It works.' } });
+    await expect(reviewPr()).rejects.toThrow('## 📸 Evidence');
+    expect(asked()).toHaveLength(0);
+  });
+
+  it('does not wait for CI, and says which claim has no file', async () => {
+    await reviewPr();
+    save({ runs: [{ ...world.runs[0], status: 'in_progress', conclusion: null }] });
+    expect(await reviewPr()).toMatch(/still running.*CI.*Run review-pr 7 again/);
+    save({ runs: world.runs.map((one) => ({ ...one, status: 'completed', conclusion: 'success' })), artifacts: [] });
+    expect(await reviewPr()).toMatch(/no file for badge-shows.*badge-shows\.png or badge-shows\.jpg/);
+    save({ runs: [] });
+    expect(await reviewPr()).toContain('CI has not run');
+    expect(asked()).toHaveLength(1);
+  });
+
+  it('judges a claim that was not proven again only when CI has made a new file', async () => {
+    save({ proven: false });
+    await reviewPr();
+    expect(await reviewPr()).toMatch(/1 claim not proven[\s\S]*badge-shows/);
+    save({ proven: true });
+    expect(await reviewPr()).toContain('1 claim not proven');
+    expect(asked()).toHaveLength(2);
+    save({ artifacts: [{ ...world.artifacts[0], id: 11 }] });
+    expect(await reviewPr()).toContain('✅');
+    expect(asked()).toHaveLength(3);
+  });
+
+  it('posts nothing in a dry run', async () => {
+    expect(await reviewPr('--dry-run')).toContain('Round 1');
+    expect(reviews()).toEqual([]);
+  });
+});
