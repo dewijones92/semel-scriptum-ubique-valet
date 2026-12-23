@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -57,6 +57,12 @@ describe("the reviewer's answer", () => {
     expect(wrong({ file: 'src/b.mjs' })).toBe(1);
     expect(wrong({ file: 'src' })).toBe(1);
     expect(wrong({ file: `../${code.split('/').at(-1)}-secret`, line: 1 })).toBe(1);
+    symlinkSync(`${code}-secret`, join(code, 'link'));
+    symlinkSync('src/a.mjs', join(code, 'inside'));
+    symlinkSync('nowhere', join(code, 'broken'));
+    expect(wrong({ file: 'link', line: 1 })).toBe(1);
+    expect(wrong({ file: 'inside', line: 1 })).toBe(0);
+    expect(wrong({ file: 'broken', line: 1 })).toBe(1);
   });
 });
 
