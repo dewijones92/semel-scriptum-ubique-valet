@@ -121,7 +121,7 @@ export function bodyFor(record, round) {
   const told = findings.map((finding, index) =>
     [
       `### \`r${String(round)}#${String(index + 1)}\` ${finding.severity}: ${plain(finding.title)}`,
-      `\`${plain(finding.file).replaceAll('`', '')}:${String(finding.line)}\``,
+      `\`${finding.file.replaceAll('`', '')}:${String(finding.line)}\``,
       plain(finding.why),
       `**Fix:** ${plain(finding.fix)}`,
     ].join('\n\n'),

@@ -69,6 +69,13 @@ describe('what is posted', () => {
     expect(decode(body)).toEqual(record);
   });
 
+  it('leaves code as it was written, and pings nobody outside it', () => {
+    const fix = 'Tell @someone <b> to use `if (a < b || c) gate@main`.';
+    const body = bodyFor(newRecord(pr, 'claude', form({ findings: [{ ...finding, fix }] })), 1);
+    expect(body).toContain('`if (a < b || c) gate@main`');
+    expect(body).not.toMatch(/@someone|<b>/);
+  });
+
   it('keeps the form whole when the text is too long for GitHub', () => {
     const long = { ...finding, why: '界'.repeat(1200), fix: '界'.repeat(600) };
     const record = newRecord(pr, 'claude', form({ findings: Array(20).fill(long), earlier: Array(100).fill({ id: 'r1#1', settled: true, why: '界'.repeat(600) }) }));

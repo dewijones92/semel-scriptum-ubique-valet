@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { formSchema, policy } from '../lib/form.mjs';
 
 const schema = JSON.stringify(formSchema);
-const NEVER = ['command(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'];
+const NEVER = ['command(*)', 'write_file(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'];
 
 export function everythingBeside(folder) {
   const parent = dirname(folder);
@@ -28,7 +28,8 @@ const REVIEWERS = {
   claude: {
     command: 'claude',
     args: ({ model, effort }) => [
-      ...['--print', '--restricted', '--strict-mcp-config', '--no-session-persistence', '--tools', 'Read,Grep,Glob'],
+      ...['--print', '--restricted', '--strict-mcp-config', '--no-session-persistence', '--tools', 'Read,Grep,Glob,WebSearch,WebFetch'],
+      ...['--allowedTools', 'WebSearch,WebFetch'],
       ...['--model', model, '--effort', effort, '--output-format', 'json', '--json-schema', schema],
     ],
     forget: () => undefined,
