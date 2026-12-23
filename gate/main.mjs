@@ -1,9 +1,10 @@
 import { appendFileSync, readFileSync } from 'node:fs';
-import { ApiFailed, get, postUntilItWorks, readPullRequest } from '../lib/github.mjs';
+import { ApiFailed, get, postUntilItWorks, readPullRequest, sharingHead } from '../lib/github.mjs';
 import { judge, report, short } from '../lib/judge.mjs';
 
 const { env } = process;
 const MAX_DESCRIPTION = 140;
+const TRIES = 3;
 
 function log(message) {
   console.info(`dewidebug ai-review: ${message}`);
@@ -38,6 +39,19 @@ function firstRead(repo, number, headInEvent) {
   }
 }
 
+function settledRead(repo, number) {
+  const seen = ({ head, base, state }, onHead) =>
+    JSON.stringify([head.sha, base.ref, state, onHead.map((other) => [other.number, other.state, other.head.sha]).sort()]);
+  for (let attempt = 1; attempt <= TRIES; attempt++) {
+    const read = readPullRequest(repo, number);
+    const result = judge(read);
+    const now = get(`repos/${repo}/pulls/${String(number)}`);
+    if (seen(read.pr, read.onHead) === seen(now, sharingHead(repo, now.head.sha))) return { read, result };
+    log(`#${String(number)} changed while it was judged, attempt ${String(attempt)} of ${String(TRIES)}`);
+  }
+  throw new Error('it kept changing while it was judged');
+}
+
 function main() {
   const repo = env['GITHUB_REPOSITORY'];
   const event = JSON.parse(readFileSync(env['GITHUB_EVENT_PATH'], 'utf8'));
@@ -46,8 +60,7 @@ function main() {
   if (state !== 'open') return log(`#${String(number)} is ${state}, so it gets no status`);
   if (head.repo?.full_name !== repo) return log(`#${String(number)} comes from a fork, whose token cannot set a status`);
   try {
-    const read = readPullRequest(repo, number);
-    const result = judge(read);
+    const { read, result } = settledRead(repo, number);
     for (const finding of result.findings)
       log(`${finding.id} ${finding.level} settled=${String(finding.settled)} blocks=${String(result.blocking.includes(finding))}`);
     if (env['GITHUB_STEP_SUMMARY']) appendFileSync(env['GITHUB_STEP_SUMMARY'], report(read.pr, result));

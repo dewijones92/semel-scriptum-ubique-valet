@@ -54,7 +54,7 @@ function prepared(reviews) {
   return (name) => readFileSync(join(out, name), 'utf8');
 }
 
-const sound = (sha) => encode(newRecord({ number: 7, head: { sha }, base: { ref: 'main' } }, 'claude', { summary: 'The change is sound.', findings: [], earlier: [] }));
+const sound = (sha) => encode(newRecord({ number: 7, head: { sha }, base: { ref: 'main' } }, 1, 'claude', { summary: 'The change is sound.', findings: [], earlier: [] }));
 
 it('gives the reviewer the code and a plain diff, whatever the git settings', () => {
   const read = prepared([]);

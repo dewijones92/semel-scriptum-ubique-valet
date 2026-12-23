@@ -2,15 +2,16 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { encode, newRecord } from '../../lib/form.mjs';
 
-const root = new URL('../../', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const REPO = 'owner/repo';
 const HEAD = 'a'.repeat(40);
 
 const FAKE_GH = `#!/usr/bin/env node
-const { appendFileSync, readFileSync } = require('node:fs');
+const { appendFileSync, existsSync, readFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 const input = readFileSync(0, 'utf8');
 const answers = JSON.parse(readFileSync(process.env.FAKE_GH_ANSWERS, 'utf8'));
@@ -18,14 +19,20 @@ const path = args.find((arg) => arg.startsWith('repos/') || arg === 'graphql').s
 if (args.includes('POST')) {
   appendFileSync(process.env.FAKE_GH_POSTED, JSON.stringify({ path, ...JSON.parse(input) }) + '\\n');
   console.log('{}');
-} else if (path in answers) console.log(JSON.stringify(answers[path]));
+} else if (path in answers) {
+  const calls = process.env.FAKE_GH_ANSWERS + '.calls';
+  const before = existsSync(calls) ? readFileSync(calls, 'utf8').split('\\n').filter((line) => line === path).length : 0;
+  appendFileSync(calls, path + '\\n');
+  const { later } = answers;
+  console.log(JSON.stringify(later && later.path === path && before >= later.after ? later.answer : answers[path]));
+}
 else {
   console.error('HTTP 502');
   process.exit(1);
 }
 `;
 
-function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { full_name: REPO } } } }, number = '', pr = {}, reviews = [], missing = [] } = {}) {
+function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { full_name: REPO } } } }, number = '', pr = {}, reviews = [], missing = [], later } = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'gate-'));
   writeFileSync(join(folder, 'gh'), FAKE_GH);
   chmodSync(join(folder, 'gh'), 0o755);
@@ -39,6 +46,7 @@ function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { 
     graphql: { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } },
   };
   for (const path of missing) delete answers[path];
+  if (later) answers.later = later;
   const file = (name, content) => (writeFileSync(join(folder, name), content), join(folder, name));
   const posted = join(folder, 'posted');
   const result = spawnSync(process.execPath, [join(root, 'gate/main.mjs')], {
@@ -67,7 +75,7 @@ const sound = {
   submitted_at: '2026-12-23T10:00:00Z',
   html_url: 'https://example.test/1',
   commit_id: HEAD,
-  body: encode(newRecord({ number: 7, head: { sha: HEAD }, base: { ref: 'main' } }, 'claude', { summary: 'The change is sound.', findings: [], earlier: [] })),
+  body: encode(newRecord({ number: 7, head: { sha: HEAD }, base: { ref: 'main' } }, 1, 'claude', { summary: 'The change is sound.', findings: [], earlier: [] })),
 };
 
 describe('the gate sets one status on the newest commit', () => {
@@ -90,6 +98,20 @@ describe('the gate sets one status on the newest commit', () => {
       const { statuses, status } = gate({ reviews: [sound], missing: [missing] });
       expect(status).toBe(1);
       expect(statuses).toMatchObject([{ state: 'error' }]);
+    }
+  });
+
+  it('judges again when the pull request changed meanwhile', () => {
+    const retargeted = { number: 7, state: 'open', commits: 1, user: { login: 'dewijones92' }, base: { ref: 'other' }, head: { sha: HEAD, repo: { full_name: REPO } } };
+    const peers = [7, 9].map((number) => ({ number, state: 'open', head: { sha: HEAD, repo: { full_name: REPO } } }));
+    const changed = [
+      { path: `repos/${REPO}/pulls/7`, after: 2, answer: retargeted },
+      { path: `repos/${REPO}/commits/${HEAD}/pulls`, after: 1, answer: peers },
+    ];
+    for (const later of changed) {
+      const { statuses, stdout } = gate({ reviews: [sound], later });
+      expect(stdout).toContain('changed while it was judged');
+      expect(statuses).toMatchObject([{ state: 'failure' }]);
     }
   });
 

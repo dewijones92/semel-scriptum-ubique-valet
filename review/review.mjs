@@ -10,6 +10,7 @@ import { askReviewer, familyFrom, stopReviewer } from './reviewers.mjs';
 
 const TRIES = 2;
 const MAX_BODY = 60_000;
+const MAX_FORM = 45_000;
 const GIT_TIMEOUT_MS = 180_000;
 const REVIEW_TIMEOUT_MS = 8 * 60_000;
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
@@ -100,7 +101,7 @@ export function wrongPlaces(form, code) {
   });
 }
 
-async function review(family, folder, findings) {
+async function review(pr, round, family, folder, findings) {
   const deadline = Date.now() + REVIEW_TIMEOUT_MS;
   const prompt = readFileSync(new URL('./prompt.md', import.meta.url), 'utf8');
   let wrong = [];
@@ -110,7 +111,9 @@ async function review(family, folder, findings) {
       const form = await askReviewer(family, prompt + again, folder, deadline - Date.now());
       wrong = problems(form, formSchema);
       if (wrong.length === 0) wrong = [...wrongPlaces(form, join(folder, 'code')), ...wrongEarlier(form, findings)];
-      if (wrong.length === 0) return form;
+      const record = wrong.length === 0 ? newRecord(pr, round, family, form) : null;
+      if (record && encode(record).length > MAX_FORM) wrong = ['form is too long to post: keep the worst findings and shorten the texts'];
+      if (wrong.length === 0) return record;
     } catch (error) {
       wrong = [error.message];
     }
@@ -119,7 +122,8 @@ async function review(family, folder, findings) {
   throw new Error('no usable review, so nothing was posted');
 }
 
-export function bodyFor(record, round) {
+export function bodyFor(record) {
+  const { round } = record;
   const { name, effort } = policy.reviewers[record.reviewer.family];
   const { summary, findings, earlier } = record.form;
   const told = findings.map((finding, index) =>
@@ -138,7 +142,7 @@ export function bodyFor(record, round) {
     ...(checked.length > 0 ? [`### Earlier findings\n\n${checked.join('\n')}`] : []),
   ].join('\n\n');
   const form = encode(record);
-  return `${[...shown].slice(0, MAX_BODY - form.length).join('')}\n\n${form}`;
+  return `${[...shown].slice(0, Math.max(0, MAX_BODY - form.length)).join('')}\n\n${form}`;
 }
 
 function tell(number, result) {
@@ -187,13 +191,23 @@ export async function run(args) {
     });
   try {
     prepare(repo, pr, before, folder);
-    log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(pr.head.sha)}, round ${String(before.rounds.length + 1)}. This takes a few minutes`);
+    const round = before.rounds.length + 1;
+    log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(pr.head.sha)}, round ${String(round)}. This takes a few minutes`);
     const started = Date.now();
-    const record = newRecord(pr, family, await review(family, folder, before.findings));
+    const record = await review(pr, round, family, folder, before.findings);
     log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s with ${String(record.form.findings.length)} finding(s)`);
-    if (values['dry-run']) return console.log(bodyFor(record, before.rounds.length + 1));
-    const body = bodyFor(record, judge(readPullRequest(repo, number)).rounds.length + 1);
-    postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body });
+    if (values['dry-run']) return console.log(bodyFor(record));
+    const now = readPullRequest(repo, number);
+    const moved =
+      now.pr.head.sha !== pr.head.sha
+        ? 'a new commit was pushed'
+        : now.pr.base.ref !== pr.base.ref
+          ? 'the base branch changed'
+          : judge(now).rounds.length !== before.rounds.length
+            ? 'another review was posted'
+            : null;
+    if (moved) throw new Error(`${moved} during this review, so it was not posted. Run review-pr ${String(number)} again`);
+    postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body: bodyFor(record) });
     tell(number, judge(readPullRequest(repo, number)));
   } finally {
     cleanUp();
