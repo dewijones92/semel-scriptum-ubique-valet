@@ -3,9 +3,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decode } from '../../lib/form.mjs';
 import { run } from '../review.mjs';
 
 const REPO = 'owner/repo';
+const TOOL = 'd'.repeat(40);
 const PNG = '89504e470d0a1a0a0001';
 const BODY = '## 📸 Evidence\n\n- badge-shows (screenshot): The lock badge shows on the player';
 const before = { ...process.env };
@@ -37,6 +39,7 @@ else if (path.endsWith('/evidence.json') && !world.evidence) {
   : path.endsWith('/runs') ? { workflow_runs: world.runs }
   : path.endsWith('/pulls/7') ? world.pr
   : path.endsWith('/evidence.json') ? { type: 'file' }
+  : path.endsWith('/activity') ? [{ after: world.tool, timestamp: '2026-12-01T00:00:00Z' }]
   : []));
 `;
 
@@ -67,7 +70,7 @@ const asked = () => (existsSync(process.env.FAKE_ASKED) ? readFileSync(process.e
 
 async function reviewPr(...args) {
   said = [];
-  await run(['7', '--repo', REPO, '--with', 'claude', ...args]);
+  await run(['7', '--repo', REPO, '--with', 'claude', ...args], TOOL);
   return said.join('\n');
 }
 
@@ -93,6 +96,7 @@ beforeEach(() => {
   const home = { full_name: REPO };
   save({
     evidence: true,
+    tool: TOOL,
     proven: true,
     reviews: [],
     pr: { number: 7, title: 'feat: a badge', body: BODY, state: 'open', commits: 1, author_association: 'OWNER', user: { login: 'someone' }, base: { ref: 'main' }, head: { sha, repo: home } },
@@ -174,6 +178,24 @@ describe('review-pr does whatever is next', () => {
 
   it('posts nothing in a dry run', async () => {
     expect(await reviewPr('--dry-run')).toContain('Round 1');
+    expect(reviews()).toEqual([]);
+  });
+
+  it('names the version of the tool in the form, and reviews again when that one was old', async () => {
+    await reviewPr();
+    expect(decode(reviews()[0].body).tool).toBe(TOOL);
+    save({ tool: 'e'.repeat(40) });
+    await reviewPr();
+    expect(asked()).toHaveLength(2);
+    expect(reviews()).toHaveLength(2);
+  });
+
+  it('runs a changed copy of itself only as a dry run', async () => {
+    const args = ['7', '--repo', REPO, '--with', 'claude'];
+    await expect(run(args, null)).rejects.toThrow('--dry-run');
+    expect(asked()).toHaveLength(0);
+    await run([...args, '--dry-run'], null);
+    expect(asked()).toHaveLength(1);
     expect(reviews()).toEqual([]);
   });
 });

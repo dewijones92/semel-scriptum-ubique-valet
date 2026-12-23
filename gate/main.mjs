@@ -26,15 +26,15 @@ function setStatus(repo, head, state, description) {
   log(`${short(head)} is ${state}: ${description}`);
 }
 
-function couldNotJudge(repo, sha) {
-  setStatus(repo, sha, 'error', `❌ Could not judge ${short(sha)}. Run this again: see Details`);
+function couldNotJudge(repo, sha, { status }) {
+  setStatus(repo, sha, 'error', status ?? `❌ Could not judge ${short(sha)}. Run this again: see Details`);
 }
 
 function firstRead(repo, number, headInEvent) {
   try {
     return get(`repos/${repo}/pulls/${String(number)}`);
   } catch (error) {
-    if (headInEvent?.repo?.full_name === repo) couldNotJudge(repo, headInEvent.sha);
+    if (headInEvent?.repo?.full_name === repo) couldNotJudge(repo, headInEvent.sha, error);
     throw error;
   }
 }
@@ -67,7 +67,7 @@ function main() {
     setStatus(repo, read.pr.head.sha, result.state, result.description);
   } catch (error) {
     log(`#${String(number)} could not be judged: ${error.message}`);
-    couldNotJudge(repo, head.sha);
+    couldNotJudge(repo, head.sha, error);
     process.exitCode = 1;
   }
 }

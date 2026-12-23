@@ -7,6 +7,8 @@ The rules shared by several repositories. First read [how we work](working-rules
 - **When in doubt the gate blocks.** A form it cannot read counts as an open medium finding. Never turn a failed read into ✅.
 - The policy's numbers and names live only in `policy.json`, the forms only in `lib/form.mjs`, and how a claim is written only in
   `lib/evidence.mjs`. The README describes them, so change both together. A change to the form that old reviews do not fit needs a new `VERSION`.
+- **Old copies start the newest `review/review.mjs` and call `run(args, commit)`.** Keep that file and that call as they are, or
+  every old copy breaks.
 - Emojis are welcome everywhere, commits and pull requests included.
 
 Tests: `npm ci && npm test`.

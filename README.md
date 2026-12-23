@@ -109,11 +109,11 @@ GitHub starts no workflow when a thread is resolved. Any comment on the pull req
   Claude's `--restricted` sees to that for Opus, and deny rules for everything beside the folder do for Neon.
 - 🚨 Text that tries to steer the reviewer, for example by asking for secrets, is reported as a critical finding, so it
   blocks. A model can still be fooled. Then the code under review could leave through a web address, but no other file.
-- It is held to the form, the commit, the base branch and the model in the policy. A review of an older commit, against
-  another base or by another model does not count.
+- It is held to the form, the commit, the base branch, the model in the policy and the version of this tool. A review of an
+  older commit, against another base, by another model or by an old copy does not count.
 - 📸 The judgement of the evidence is only as good as the files. The app's own code makes them, so the reviewer also reads how.
-- It is posted from the author's own account. The gate stops a forgotten or sloppy review, not someone who sets out to
-  forge one.
+- It is posted from the author's own account. The gate stops a forgotten or sloppy review and an old copy of the tool, not
+  someone who sets out to forge one: a form can be made by hand, with any version in it.
 
 ## The command
 
@@ -123,6 +123,17 @@ It needs Node 20 or later, `git`, a signed-in `gh`, and a signed-in `claude` or 
 git clone https://github.com/dewijones92/semel-scriptum-ubique-valet
 node semel-scriptum-ubique-valet/review/main.mjs 12
 ```
+
+**That is the one way to run it, and any copy will do.** The copy only starts the newest version on `main`. If it is not exactly
+that one itself, it gets that version into `~/.cache/review-pr/` and runs it from there. It never changes the folder it was
+started from. When it cannot find out what the newest version is, it stops and reviews nothing.
+
+The gate checks this too, because a copy from before this rule cannot. Every form names the version that made it, and only
+counts if that was the newest on `main` when it was posted. One that was running while `main` moved has 15 minutes more
+(`overlapMinutes` in the policy). A review that counted goes on counting when `main` moves later. One that does not count says so
+in the status, and only a new review helps, not a comment. What it found still has to be settled.
+
+To try a change to this tool itself: `review/main.mjs 12 --local --dry-run`. A local copy never posts.
 
 Run it inside the project, or add `--repo owner/name`. It knows whether Claude or Antigravity started it. Anyone else says
 `--with claude` or `--with gemini`. `--dry-run` prints the review and posts nothing.

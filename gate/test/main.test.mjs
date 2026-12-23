@@ -35,14 +35,19 @@ else {
 `;
 
 const SWITCH = `repos/${REPO}/contents/.github/evidence.json`;
+const HISTORY = 'repos/dewijones92/semel-scriptum-ubique-valet/activity';
+const TOOL = 'd'.repeat(40);
+const NEWER = 'e'.repeat(40);
+const push = (after, timestamp) => ({ after, timestamp, ref: 'refs/heads/main', activity_type: 'pr_merge' });
 
-function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { full_name: REPO } } } }, number = '', pr = {}, reviews = [], missing = [], later, evidence = false, absent = SWITCH } = {}) {
+function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { full_name: REPO } } } }, number = '', pr = {}, reviews = [], missing = [], later, evidence = false, absent = SWITCH, pushes = [push(TOOL, '2026-12-23T09:00:00Z')] } = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'gate-'));
   writeFileSync(join(folder, 'gh'), FAKE_GH);
   chmodSync(join(folder, 'gh'), 0o755);
   const at = `repos/${REPO}/pulls/7`;
   const answers = {
     [at]: { number: 7, state: 'open', commits: 1, user: { login: 'dewijones92' }, base: { ref: 'main' }, head: { sha: HEAD, repo: { full_name: REPO } }, ...pr },
+    [HISTORY]: pushes,
     [`${at}/commits`]: [{ sha: HEAD }],
     [`${at}/reviews`]: reviews,
     [`repos/${REPO}/issues/7/comments`]: [],
@@ -82,7 +87,7 @@ const sound = {
   submitted_at: '2026-12-23T10:00:00Z',
   html_url: 'https://example.test/1',
   commit_id: HEAD,
-  body: encode(newRecord({ number: 7, head: { sha: HEAD }, base: { ref: 'main' } }, 1, 'claude', { summary: 'The change is sound.', findings: [], earlier: [] })),
+  body: encode(newRecord({ number: 7, head: { sha: HEAD }, base: { ref: 'main' } }, 1, { family: 'claude', tool: TOOL }, { summary: 'The change is sound.', findings: [], earlier: [] })),
 };
 
 describe('the gate sets one status on the newest commit', () => {
@@ -132,6 +137,24 @@ describe('the gate sets one status on the newest commit', () => {
 
   it('blocks when it cannot tell whether evidence is switched on', () => {
     expect(gate({ reviews: [sound], absent: '' })).toMatchObject({ status: 1, statuses: [{ state: 'error' }] });
+  });
+
+  it('counts a review only when its tool was the newest at that time', () => {
+    const moved = (at) => [push(NEWER, at), push(TOOL, '2026-12-23T09:00:00Z')];
+    expect(gate({ reviews: [sound], pushes: moved('2026-12-23T11:00:00Z') }).statuses).toMatchObject([{ state: 'success' }]);
+    expect(gate({ reviews: [sound], pushes: moved('2026-12-23T09:50:00Z') }).statuses).toMatchObject([{ state: 'success' }]);
+    for (const pushes of [moved('2026-12-23T09:30:00Z'), moved('2026-12-23T09:30:00Z').reverse()])
+      expect(gate({ reviews: [sound], pushes }).statuses).toMatchObject([{ state: 'failure', description: expect.stringContaining('old copy') }]);
+  });
+
+  it('reads that history once, only when there is a review, and blocks when it cannot', () => {
+    const calls = ({ asked }) => asked.split('\n').filter((line) => line.startsWith(HISTORY)).length;
+    expect(calls(gate())).toBe(0);
+    expect(calls(gate({ reviews: [sound] }))).toBe(1);
+    const { status, statuses } = gate({ reviews: [sound], missing: [HISTORY] });
+    expect(status).toBe(1);
+    expect(statuses).toMatchObject([{ state: 'error', description: expect.stringContaining('which review-pr was the newest') }]);
+    expect([...statuses[0].description].length).toBeLessThan(140);
   });
 
   it('judges again when the claims were edited meanwhile', () => {
