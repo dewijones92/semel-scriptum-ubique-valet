@@ -56,7 +56,7 @@ export function findProof(repo, sha, claims, { pages, download } = github) {
     (run) => run.head_sha === sha && run.repository?.full_name === repo && run.head_repository?.full_name === repo,
   );
   const made = runs
-    .filter((run) => run.status === 'completed' && ['success', 'failure'].includes(run.conclusion))
+    .filter((run) => run.status === 'waiting' || (run.status === 'completed' && ['success', 'failure'].includes(run.conclusion)))
     .flatMap((run) => pages(`repos/${repo}/actions/runs/${String(run.id)}/artifacts`, 'artifacts').map((artifact) => ({ ...artifact, ...partsOf(artifact.name), run })))
     .filter((artifact) => artifact.job);
   const artifacts = newestOfEachJob(made);

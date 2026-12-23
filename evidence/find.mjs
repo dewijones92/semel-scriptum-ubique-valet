@@ -14,7 +14,7 @@ function filesIn(place) {
 }
 
 export function filesFitting(pattern) {
-  const parts = posix.normalize(pattern).replace(/\/$/, '').split('/');
+  const parts = posix.normalize(pattern).replace(/\/$/, '').replace(/^\.$/, '**').split('/');
   const wild = parts.findIndex((part) => part.includes('*'));
   const start = wild < 0 ? parts.join('/') : parts.slice(0, wild).join('/') || (wild > 0 ? '/' : '.');
   const fits = parts.map((part, index) => {

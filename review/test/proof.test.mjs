@@ -172,6 +172,13 @@ describe('the proof', () => {
     for (const over of [{ status: 'waiting' }, { status: 'in_progress', path: '.github/workflows/ai-review.yml' }]) expect(proof([run(1, over)]).running).toEqual([]);
   });
 
+  it('is also taken from a run that waits for an approval, so that a failure in it is not hidden', () => {
+    const failed = CASE.replace('/>', '><failure/></testcase>');
+    const waits = run(1, { status: 'waiting', conclusion: null, files: [['tests.xml', Buffer.from(`<testsuite>${failed}</testsuite>`)]] });
+    const { files } = proof([waits, run(2, { workflow_id: 2, files: [['tests.xml', TESTS]] })], [locked]);
+    expect(files.map(({ content }) => content.toString().includes('<failure/>')).sort()).toEqual([false, true]);
+  });
+
   it('is never a file with a hostile name, a wrong type or broken content', () => {
     for (const name of ['../badge-shows.png', '/badge-shows.png', 'x/badge-shows.png', 'x\\badge-shows.png', 'badge-shows.png/', 'badge-shows.png\u0000.sh', 'badge-shows.xml', 'badge-shows.svg'])
       expect(proof([run(1, { files: [[name, PNG]] })]).files, name).toEqual([]);
