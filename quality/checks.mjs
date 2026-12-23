@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { withoutComments, withoutFences } from '../lib/markdown.mjs';
 
 const TYPES = ['feat', 'fix', 'docs', 'test', 'chore', 'refactor', 'style', 'ci', 'perf', 'build', 'revert'];
 const TITLE = new RegExp(`^(${TYPES.join('|')})(\\([a-z0-9._/-]+\\))?!?: \\S.{2,}$`, 'u');
@@ -25,10 +26,6 @@ export function titleProblems(title) {
 
 function normalised(line) {
   return line.trim().replace(/\[[xX]\]/g, '[ ]');
-}
-
-function withoutComments(text) {
-  return text.replace(/<!--[\s\S]*?-->/g, '');
 }
 
 export function writtenText(body, template) {
@@ -75,7 +72,7 @@ function decoded(path) {
 }
 
 export function linkProblems(path, text, exists) {
-  const prose = text.replace(/^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1/gm, '').replace(/`[^`\n]+`/g, '');
+  const prose = withoutFences(text).replace(/`[^`\n]+`/g, '');
   return [...prose.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)].flatMap((match) => {
     const raw = match[1].trim();
     const target = raw.startsWith('<') ? raw.slice(1).split('>')[0] : raw.split(/\s/)[0];

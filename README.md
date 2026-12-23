@@ -8,7 +8,8 @@ repository that uses it follows on its next pull request.
 | [`policy.json`](policy.json) | 🎚️ Who reviews, and which findings block a merge. **Change your mind here.** |
 | [`working-rules.md`](working-rules.md) | 🤝 How agents build, test and hand in work. Each repository points here, and the reviewer judges by it |
 | [`review/`](review/prompt.md) | 🔍 `review-pr <number>`: a fresh agent reads the change, fills in a form, and the form is posted on the pull request |
-| [`lib/form.mjs`](lib/form.mjs) | 🧩 The one definition of that form. The reviewer has to fill it in, and the gate refuses anything else |
+| [`evidence/`](evidence/action.yml) | 📸 Uploads the files from CI that show a change works. The reviewer then [judges them](review/evidence.md) |
+| [`lib/form.mjs`](lib/form.mjs) | 🧩 The one definition of the forms. The reviewer has to fill them in, and the gate refuses anything else |
 | [`gate/`](gate/action.yml) | 🚦 Reads the forms, applies the policy and sets the `AI review` status to ✅ or ❌ |
 | [`quality/`](quality/action.yml) | 🔎 Checks the title, the description, and every tracked file (size, secrets, YAML, links) |
 | [`default.json`](default.json) | ⬆️ The base Renovate settings |
@@ -20,7 +21,52 @@ repository that uses it follows on its next pull request.
    stops itself after 8, so give the command 10. It prints what blocks.
 3. Check each finding against the code. Fix it and push, or say why not (see below). A push needs a new review, which also
    says whether the earlier findings are now settled.
-4. When nothing blocks, the status is ✅.
+4. Where evidence is switched on, run the same command once more when CI is done. It judges the claims (see below).
+5. When nothing blocks, the status is ✅.
+
+`review-pr` always does whatever is next, and the status always says what that is.
+
+## Evidence that it works 📸
+
+The agents that write a change often cannot build or run it. So the agent **claims**, GitHub Actions **proves**, the reviewer
+**judges** and the gate **blocks**. A repository switches this on. In one that has not, nothing on this page about evidence applies.
+
+**1. Claim.** The description of the pull request has this section, with one line for each thing that is true now:
+
+```md
+## 📸 Evidence
+
+- badge-shows (screenshot): The lock badge shows at the top left of the player while it is locked
+- stays-locked (test): Swiping up or down does not change the video while the player is locked
+- restart (log): The queue still holds three videos after a restart
+```
+
+That is an id in small letters, digits and dashes, the kind of proof, and what should be true, in 10 to 300 characters. When
+there is nothing to see or test, the section holds one line instead: `No evidence needed: only the README changes`.
+
+**2. Prove.** A CI job of the app makes one file for each claim, named after its id:
+
+| Kind | File | Shows |
+|---|---|---|
+| `screenshot` | `badge-shows.png` or `.jpg` | The screen in that state |
+| `test` | `stays-locked.xml` or `.json` | The result of the test that would fail if the claim were untrue |
+| `log` | `restart.txt` or `.json` | The lines the program wrote while it did it |
+
+A failed job may hold proof too. Files that no claim names are ignored, so a test can go on making its picture for ever.
+⚠️ In a public repository anyone can see these files. They hold only test data: no real names, accounts, addresses or keys.
+
+**3. Judge.** The code review sees the claims, and says when one is missing or too vague. When CI is done, run `review-pr`
+again. The same reviewer then opens each file and says whether it shows the claim. A green tick alone proves nothing. The
+command never waits: if CI is still running, or a claim has no file, it says so and stops.
+
+**4. Block.** A claim that is not proven always blocks, and no comment can settle it. Fix the code or the test and push, or run
+the CI job again: `review-pr` judges the new file. Or correct the claim.
+
+The review and the judgement count only for the commit, the base branch and the claims they saw. So write the claims before
+the first review: after a change to them, both are needed again. Other words in the description can change freely.
+
+The files come only from runs of this repository, not of a fork, for exactly the newest commit. The limits are under
+`evidence` in [`policy.json`](policy.json). There is no video, because the reviewer cannot watch one.
 
 ## The policy 🎚️
 
@@ -65,6 +111,7 @@ GitHub starts no workflow when a thread is resolved. Any comment on the pull req
   blocks. A model can still be fooled. Then the code under review could leave through a web address, but no other file.
 - It is held to the form, the commit, the base branch and the model in the policy. A review of an older commit, against
   another base or by another model does not count.
+- 📸 The judgement of the evidence is only as good as the files. The app's own code makes them, so the reviewer also reads how.
 - It is posted from the author's own account. The gate stops a forgotten or sloppy review, not someone who sets out to
   forge one.
 
@@ -137,7 +184,46 @@ Then:
    **First read [how we work](https://github.com/dewijones92/semel-scriptum-ubique-valet/blob/main/working-rules.md).** To print it:
    `gh api -H 'Accept: application/vnd.github.raw' repos/dewijones92/semel-scriptum-ubique-valet/contents/working-rules.md`
    ```
-3. A file over 5 MB on purpose goes in `.github/pr-quality.json`: `{"bigOnPurpose": {"path/to/file": 10}}` (in MB).
+3. To ask for evidence, see below.
+4. A file over 5 MB on purpose goes in `.github/pr-quality.json`: `{"bigOnPurpose": {"path/to/file": 10}}` (in MB).
+
+### Asking for evidence 📸
+
+1. Add `.github/evidence.json` holding `{}`. The file is the switch, and nothing in it is read. It counts from the moment it is
+   in the base branch, so no pull request can switch it off for itself. One that is open already is asked at its next event.
+2. Let a CI job that runs on pull requests put its files in a folder, and end with the shared step. Keep that folder out of git.
+3. Add the section `## 📸 Evidence` to the pull request template, as [here](.github/PULL_REQUEST_TEMPLATE.md).
+
+With Playwright, in a test: `await page.screenshot({ path: 'evidence/badge-shows.png' })`. And in the job:
+
+```yaml
+      - run: npx playwright test
+      - run: npx playwright test --grep "stays locked" --reporter=junit
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: evidence/stays-locked.xml
+      - uses: dewijones92/semel-scriptum-ubique-valet/evidence@main
+        if: ${{ !cancelled() }}
+```
+
+With an Android emulator, in a test, where `device` is a `UiDevice`:
+
+```kotlin
+device.executeShellCommand("mkdir -p /sdcard/evidence")
+device.executeShellCommand("screencap -p /sdcard/evidence/badge-shows.png")
+```
+
+And in the job. The pictures are fetched before the emulator stops, also when a test failed:
+
+```yaml
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          script: ./gradlew connectedDebugAndroidTest; result=$?; adb pull /sdcard/evidence .; exit $result
+      - uses: dewijones92/semel-scriptum-ubique-valet/evidence@main
+        if: ${{ !cancelled() }}
+```
+
+The files in another folder: `with: { folder: app/evidence }`. The step refuses a wrong name, type or size, and says why.
 
 ## Checks
 

@@ -15,7 +15,9 @@ const { appendFileSync, existsSync, readFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 const input = readFileSync(0, 'utf8');
 const answers = JSON.parse(readFileSync(process.env.FAKE_GH_ANSWERS, 'utf8'));
-const path = args.find((arg) => arg.startsWith('repos/') || arg === 'graphql').split('?')[0];
+const asked = args.find((arg) => arg.startsWith('repos/') || arg === 'graphql');
+const path = asked.split('?')[0];
+appendFileSync(process.env.FAKE_GH_ANSWERS + '.asked', asked + '\\n');
 if (args.includes('POST')) {
   appendFileSync(process.env.FAKE_GH_POSTED, JSON.stringify({ path, ...JSON.parse(input) }) + '\\n');
   console.log('{}');
@@ -27,12 +29,14 @@ if (args.includes('POST')) {
   console.log(JSON.stringify(later && later.path === path && before >= later.after ? later.answer : answers[path]));
 }
 else {
-  console.error('HTTP 502');
+  console.error(path === process.env.FAKE_GH_ABSENT ? 'gh: Not Found (HTTP 404)' : 'HTTP 502');
   process.exit(1);
 }
 `;
 
-function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { full_name: REPO } } } }, number = '', pr = {}, reviews = [], missing = [], later } = {}) {
+const SWITCH = `repos/${REPO}/contents/.github/evidence.json`;
+
+function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { full_name: REPO } } } }, number = '', pr = {}, reviews = [], missing = [], later, evidence = false, absent = SWITCH } = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'gate-'));
   writeFileSync(join(folder, 'gh'), FAKE_GH);
   chmodSync(join(folder, 'gh'), 0o755);
@@ -45,6 +49,7 @@ function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { 
     [`repos/${REPO}/commits/${HEAD}/pulls`]: [{ number: 7, state: 'open', head: { sha: HEAD } }],
     graphql: { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } },
   };
+  if (evidence) answers[SWITCH] = { type: 'file' };
   for (const path of missing) delete answers[path];
   if (later) answers.later = later;
   const file = (name, content) => (writeFileSync(join(folder, name), content), join(folder, name));
@@ -55,6 +60,7 @@ function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { 
       PATH: `${folder}:${process.env.PATH}`,
       FAKE_GH_ANSWERS: file('answers.json', JSON.stringify(answers)),
       FAKE_GH_POSTED: posted,
+      FAKE_GH_ABSENT: absent,
       GH_RETRY_MS: '1',
       GITHUB_REPOSITORY: REPO,
       GITHUB_EVENT_NAME: 'pull_request',
@@ -66,7 +72,8 @@ function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { 
     },
   });
   const statuses = existsSync(posted) ? readFileSync(posted, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
-  return { ...result, statuses, summary: existsSync(join(folder, 'summary')) ? readFileSync(join(folder, 'summary'), 'utf8') : '' };
+  const asked = readFileSync(join(folder, 'answers.json.asked'), { encoding: 'utf8', flag: 'a+' });
+  return { ...result, statuses, asked, summary: existsSync(join(folder, 'summary')) ? readFileSync(join(folder, 'summary'), 'utf8') : '' };
 }
 
 const sound = {
@@ -113,6 +120,24 @@ describe('the gate sets one status on the newest commit', () => {
       expect(stdout).toContain('changed while it was judged');
       expect(statuses).toMatchObject([{ state: 'failure' }]);
     }
+  });
+
+  it('asks for evidence only where the base branch switches it on', () => {
+    const body = '## 📸 Evidence\n\n- badge-shows (screenshot): The lock badge shows on the player';
+    expect(gate({ reviews: [sound], pr: { body } }).statuses).toMatchObject([{ state: 'success' }]);
+    expect(gate({ reviews: [sound], evidence: true }).statuses).toMatchObject([{ state: 'failure', description: expect.stringContaining('## 📸 Evidence') }]);
+    expect(gate({ reviews: [sound], evidence: true, pr: { body } }).statuses).toMatchObject([{ state: 'failure', description: expect.stringContaining('claims changed') }]);
+    expect(gate({ reviews: [sound], evidence: true, pr: { body } }).asked).toContain(`${SWITCH}?ref=main`);
+  });
+
+  it('blocks when it cannot tell whether evidence is switched on', () => {
+    expect(gate({ reviews: [sound], absent: '' })).toMatchObject({ status: 1, statuses: [{ state: 'error' }] });
+  });
+
+  it('judges again when the claims were edited meanwhile', () => {
+    const edited = { number: 7, state: 'open', body: 'Edited', commits: 1, user: { login: 'dewijones92' }, base: { ref: 'main' }, head: { sha: HEAD, repo: { full_name: REPO } } };
+    const later = { path: `repos/${REPO}/pulls/7`, after: 2, answer: edited };
+    expect(gate({ evidence: true, later }).stdout).toContain('changed while it was judged');
   });
 
   it('sets nothing on a closed pull request, a fork, or an event without a number', () => {
