@@ -5,47 +5,71 @@ repository that uses it follows on its next pull request.
 
 | Part | What it does |
 |---|---|
-| [`policy.json`](policy.json) | 🎚️ Which review feedback blocks a merge. **Change your mind here.** |
-| [`gate/`](gate/action.yml) | 🐰 Reads CodeRabbit's review, applies the policy and sets the `AI review` status to ✅ or ❌ (GitHub refuses 👍 and 👎 in a status; the run's page has them) |
+| [`policy.json`](policy.json) | 🎚️ Who reviews, and which findings block a merge. **Change your mind here.** |
+| [`review/`](review/prompt.md) | 🔍 `review-pr <number>`: a fresh agent reads the change, fills in a form, and the form is posted on the pull request |
+| [`lib/form.mjs`](lib/form.mjs) | 🧩 The one definition of that form. The reviewer has to fill it in, and the gate refuses anything else |
+| [`gate/`](gate/action.yml) | 🚦 Reads the forms, applies the policy and sets the `AI review` status to ✅ or ❌ |
 | [`quality/`](quality/action.yml) | 🔎 Checks the title, the description, and every tracked file (size, secrets, YAML, links) |
 | [`default.json`](default.json) | ⬆️ The base Renovate settings |
 
-CodeRabbit's own settings are in [dewijones92/coderabbit](https://github.com/dewijones92/coderabbit), because CodeRabbit only
-looks for shared settings in a repository with that name.
+## How a pull request gets its ✅
+
+1. You push. The status says `❌ No review of abc1234 yet. Run: review-pr 12`.
+2. Run that. Claude's work is reviewed by Opus 5.6 and Gemini's by Neon, both at medium effort. It takes a few minutes, so
+   give the command at least 10 minutes. It prints what blocks.
+3. Check each finding against the code. Fix it and push, or say why not (see below). A push needs a new review, which also
+   says whether the earlier findings are now settled.
+4. When nothing blocks, the status is ✅.
 
 ## The policy 🎚️
 
-| CodeRabbit says | Level | What happens |
+| The reviewer says | Level | What happens |
 |---|---|---|
-| Critical | high | 👎 Always blocks, in every round |
-| Major | medium | 👎 Always blocks, in every round |
-| Minor, Trivial | low | 👎 Blocks in round 1, and in any round that also brought high or medium. Otherwise 🙈 ignored |
+| critical | high | ❌ Always blocks, in every round |
+| major | medium | ❌ Always blocks, in every round |
+| minor | low | ❌ Blocks in round 1, and in any round that also brought high or medium. Otherwise 🙈 ignored |
 
-A round is one full CodeRabbit review that found something. Feedback keeps the round it arrived in, so low feedback from round 1 still has
-to be settled in round 5. A severity the gate does not know counts as medium. A comment thread started by a person blocks
-until it is resolved.
+Each review is a round. A finding keeps the round it arrived in, so a minor one from round 1 still has to be settled in
+round 5. From round 2 on, the reviewer looks for new findings only in what changed since the last review.
 
-CodeRabbit must also have reviewed the newest commit. Two kinds of pull request are let through without a review:
+A comment thread started by a person blocks until it is resolved. Threads from bots such as CodeRabbit never block: they
+are worth reading, and nothing waits for them.
 
-- 🤖 every commit is written, committed and signed by one of the bots in `exemptBots`;
-- 📦 every changed file is one CodeRabbit is told to skip, such as a lockfile, and no earlier feedback is open.
+A pull request needs no review when every commit is written and signed by one of the bots in `exemptBots`. One from a fork
+gets no status, because its token may not write one, so it cannot merge. Copy a good one to a branch of the repository first.
 
-A pull request from a fork gets no status, because its token may not write one, so it cannot merge. Copy a good one to a
-branch of the repository first.
+## Settling a finding ✅
 
-## Settling feedback ✅
+Every finding has an id, such as `r1#2`: round 1, finding 2. The last word counts:
 
-- **A thread:** fix it, or reply with the reason for not fixing it. Then resolve the thread.
-- **A finding with no thread:** CodeRabbit writes its architecture findings, and some of its comments, only in the text of
-  the review. Settle one with a comment on the pull request, by its id: `r1#2: fixed in abc1234`, or `r1#2: not doing this,
-  because …`. The reason must be at least 10 characters. Only the repository's owner and collaborators can settle one.
-- **`This gate could not read …`:** CodeRabbit changed how it writes reviews. Read the review, settle the finding the same
-  way, and fix the gate.
+- **A later review** says it is settled, or that it is not.
+- **A comment** by the owner or a collaborator gives the reason: `r1#2: not doing this, because …`. At least 10 characters.
 
-The run's summary page lists every finding, its id and what is left.
+`This review cannot be read` means the form was damaged or belongs to an older version of these rules. Run
+`review-pr <number> --again`, then answer that finding.
 
 GitHub starts no workflow when a thread is resolved. Any comment on the pull request makes the gate look again, and so does
 `gh workflow run ai-review.yml -f pr=<number>`.
+
+## What the review can and cannot do
+
+- The reviewer **only reads**. It cannot run code, so it misses faults that only show when the programs run. Test those yourself.
+- It is held to the form, the commit and the model in the policy. A review of an older commit, or by another model, does
+  not count.
+- It is posted from the author's own account. The gate stops a forgotten or sloppy review, not someone who sets out to
+  forge one.
+
+## The command
+
+It needs Node 20 or later, `git`, a signed-in `gh`, and a signed-in `claude` or `agy`:
+
+```sh
+git clone https://github.com/dewijones92/semel-scriptum-ubique-valet
+node semel-scriptum-ubique-valet/review/main.mjs 12
+```
+
+Run it inside the project, or add `--repo owner/name`. It knows whether Claude or Antigravity started it. Anyone else says
+`--with claude` or `--with gemini`. `--dry-run` prints the review and posts nothing.
 
 ## Using it in a repository 🧩
 
@@ -55,13 +79,11 @@ GitHub starts no workflow when a thread is resolved. Any comment on the pull req
 name: AI review
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
   pull_request_review:
-    types: [submitted]
+    types: [submitted, edited, dismissed]
   issue_comment:
     types: [created, edited, deleted]
-  check_run:
-    types: [created, completed]
   workflow_dispatch:
     inputs:
       pr:
@@ -70,7 +92,6 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  checks: read
   statuses: write
 jobs:
   gate:
@@ -93,19 +114,13 @@ jobs:
 
 `renovate.json`: `"extends": ["github>dewijones92/semel-scriptum-ubique-valet"]`
 
-`.coderabbit.yaml`, only if the repository needs settings of its own: start it with `inheritance: true`.
-
 Then:
 
-1. Install the CodeRabbit app on the repository.
-2. Add a ruleset for the default branch: changes by pull request only, with the required checks `AI review`,
-   `pr-quality / pr-quality` (plain `pr-quality` in this repository) and the repository's own tests. Leave "Require conversation resolution" off, because it would
-   block on the low feedback this policy ignores.
-3. A file over 5 MB on purpose goes in `.github/pr-quality.json`: `{"bigOnPurpose": {"path/to/file": 10}}` (in MB).
-
-CodeRabbit reviews a repository with fewer than 10 stars only when asked: comment `@coderabbitai review` on the pull request,
-and again after each push.
+1. Add a ruleset for the default branch: changes by pull request only, with the required checks `AI review`,
+   `pr-quality / pr-quality` (plain `pr-quality` in this repository) and the repository's own tests. For `AI review`, choose
+   GitHub Actions as the source, so that a status set by hand does not count.
+2. A file over 5 MB on purpose goes in `.github/pr-quality.json`: `{"bigOnPurpose": {"path/to/file": 10}}` (in MB).
 
 ## Checks
 
-`npm ci && npm test`. The gate's tests include a real CodeRabbit review, so a change in how the gate reads one shows up here.
+`npm ci && npm test`.
