@@ -26,6 +26,8 @@ The rules for agents in all my repositories, so that no repository repeats them.
   the code, then fix it or say why not. [How that works](README.md).
 - **Run the quick checks before you push**, and leave the slow ones to CI. Then watch CI to its end, and fix a red run first.
 - **Merge your own when every check is green**, unless the owner asked to see it first. Watch the deploy to its end too.
+- **Never weaken a gate to get past it.** Rulesets and required checks are the owner's to change. If a check is stuck or
+  broken, say so and stop there.
 
 ## A batch of work 📦
 
