@@ -206,7 +206,8 @@ describe('a real CodeRabbit review', () => {
 
   it('counts any review text it does not know as a round with something open', () => {
     expect(judge([{ ...round(1), body: '## Findings v9 - Major: SQL injection' }]).state).toBe('failure');
-    expect(judge([{ ...round(1), body: '' }]).rounds ?? 0).toBe(0);
+    expect(collectFindings([{ ...round(1), body: '' }], [], [], policy).rounds).toBe(0);
+    expect(collectFindings([round(1)], [], [], policy).rounds).toBe(1);
   });
 
   it('blocks when an inline comment it lists has no thread', () => {
