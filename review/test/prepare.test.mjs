@@ -75,6 +75,11 @@ it('counts from the last review that could be read and was made as the policy as
   expect(prepared([unreadable])('since-last-review.diff')).toContain('+first');
 });
 
+it('refuses a change that is in the base branch already', () => {
+  const merged = { number: 7, title: 't', body: '', head: { sha: commits[0] }, base: { ref: 'main' } };
+  expect(() => prepare(repo, merged, { rounds: [], findings: [] }, mkdtempSync(join(folder, 'out-')))).toThrow('nothing that main does not have');
+});
+
 it('shows the whole change when the last reviewed commit is gone', () => {
   const gone = 'c'.repeat(40);
   expect(prepared([review(1, gone, sound(gone))])('since-last-review.diff')).toContain('+first');

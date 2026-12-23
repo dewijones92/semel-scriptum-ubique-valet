@@ -66,6 +66,7 @@ export function prepare(repo, pr, result, folder) {
   const save = (name, from) =>
     writeFileSync(join(folder, name), `${diff('--stat', from, pr.head.sha)}\n\n${diff(from, pr.head.sha, ...leftOut)}\n`);
   const start = git('merge-base', `origin/${pr.base.ref}`, pr.head.sha);
+  if (start === pr.head.sha) throw new Error(`#${String(pr.number)} has nothing that ${pr.base.ref} does not have already`);
   save('change.diff', start);
   const last = result.rounds.findLast((round) => reviewedAsAsked(round) && round.commit !== pr.head.sha && round.record.base === pr.base.ref)?.commit;
   if (!last && result.rounds.length > 0) save('since-last-review.diff', start);
