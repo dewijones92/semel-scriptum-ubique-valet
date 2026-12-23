@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { decode, newRecord } from '../../lib/form.mjs';
 import { findingsFrom, roundsFrom } from '../../lib/judge.mjs';
-import { bodyFor, request, wrongEarlier, wrongPlaces } from '../review.mjs';
+import { bodyFor, mayReview, request, wrongEarlier, wrongPlaces } from '../review.mjs';
 import { answerFrom, everythingBeside, familyFrom, formFrom } from '../reviewers.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -21,6 +21,17 @@ describe('who reviews', () => {
     expect(familyFrom({ CLAUDECODE: '1' })).toBe('claude');
     expect(familyFrom({ ANTIGRAVITY_AGENT: '1' })).toBe('gemini');
     expect(familyFrom({})).toBe(null);
+  });
+});
+
+describe('whose pull requests are reviewed', () => {
+  it("is only the owner's and the update bots'", () => {
+    const by = (author_association, login) => mayReview({ author_association, user: { login } });
+    expect(by('OWNER', 'dewijones92')).toBe(true);
+    expect(by('CONTRIBUTOR', 'renovate[bot]')).toBe(true);
+    for (const association of ['COLLABORATOR', 'MEMBER', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'NONE'])
+      expect(by(association, 'someone')).toBe(false);
+    expect(mayReview({ author_association: 'NONE', user: null })).toBe(false);
   });
 });
 

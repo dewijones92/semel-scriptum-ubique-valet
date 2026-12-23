@@ -77,6 +77,9 @@ node semel-scriptum-ubique-valet/review/main.mjs 12
 Run it inside the project, or add `--repo owner/name`. It knows whether Claude or Antigravity started it. Anyone else says
 `--with claude` or `--with gemini`. `--dry-run` prints the review and posts nothing.
 
+It only reviews pull requests by the owner of the repository or by a bot in `exemptBots`. One by anybody else costs quota and
+may hold text written to trick the reviewer, so the owner has to ask for it: `--any-author`.
+
 ## Using it in a repository 🧩
 
 `.github/workflows/ai-review.yml`:

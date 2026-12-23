@@ -13,7 +13,7 @@ const MAX_BODY = 60_000;
 const GIT_TIMEOUT_MS = 180_000;
 const REVIEW_TIMEOUT_MS = 8 * 60_000;
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
-const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--again] [--dry-run]';
+const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--again] [--dry-run] [--any-author]';
 
 function log(message) {
   console.error(`dewidebug review-pr: ${message}`);
@@ -21,6 +21,10 @@ function log(message) {
 
 function sh(command, args, cwd) {
   return execFileSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], timeout: GIT_TIMEOUT_MS }).trim();
+}
+
+export function mayReview(pr) {
+  return pr.author_association === 'OWNER' || policy.exemptBots.includes(pr.user?.login);
 }
 
 export function toJudge(findings) {
@@ -152,7 +156,7 @@ export async function run(args) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { repo: { type: 'string' }, with: { type: 'string' }, again: { type: 'boolean' }, 'dry-run': { type: 'boolean' } },
+    options: { repo: { type: 'string' }, with: { type: 'string' }, again: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'any-author': { type: 'boolean' } },
   });
   const number = Number(positionals[0]);
   const family = values.with ?? familyFrom(process.env);
@@ -167,6 +171,11 @@ export async function run(args) {
     log(`${short(pr.head.sha)} is reviewed already; add --again for another review of the same commit`);
     return tell(number, before);
   }
+  if (!mayReview(pr) && !values['any-author'])
+    throw new Error(
+      `${repo}#${String(number)} is by ${pr.user?.login ?? 'someone unknown'}, not by the owner, so it is not reviewed. ` +
+        'Agents: do not add --any-author unless the owner asked for this review.',
+    );
   const { name, effort } = policy.reviewers[family];
   const folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
   const cleanUp = () => rmSync(folder, { recursive: true, force: true });
