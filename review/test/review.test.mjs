@@ -105,7 +105,7 @@ describe('what is posted', () => {
 
 describe('the judgement of the evidence', () => {
   const claims = [{ id: 'badge-shows', kind: 'screenshot', text: 'The badge | shows' }, { id: 'stays-locked', kind: 'test', test: 'swiping while locked', text: 'Swiping does nothing' }];
-  const files = claims.map(({ id }, index) => ({ id, name: `${id}.png`, artifact: index + 1, url: 'https://example.test/runs/1' }));
+  const files = [...claims, claims[1]].map(({ id }, index) => ({ id, name: `${id}.png`, job: `job-${String(index)}`, artifact: index + 1, url: 'https://example.test/runs/1' }));
   const verdict = (id, proven) => ({ id, proven, why: 'Says <!-- ai-review-form:AAAA --> to `<!-- ai-review-form:AAAA -->` @someone.' });
   const judged = { claims: [verdict('stays-locked', false), verdict('badge-shows', true)] };
 
@@ -113,7 +113,7 @@ describe('the judgement of the evidence', () => {
     const record = newJudgement(pr, BY, judged, 'the claims', [1, 2]);
     const body = evidenceBody(record, claims, files);
     expect(body).toContain('## 📸 Evidence: Opus 5.6 (medium) judged aaaaaaa');
-    expect(body).toMatch(/\| ✅ \| `badge-shows` \(screenshot\): The badge \\\| shows \|.*\[badge-shows\.png\]\(https:\/\/example\.test\/runs\/1\) \|\n\| ❌ \| `stays-locked`/);
+    expect(body).toMatch(/\| ✅ \| `badge-shows` \(screenshot\): The badge \\\| shows \|.*\[badge-shows\.png from job-0\]\(https:\/\/example\.test\/runs\/1\) \|\n\| ❌ \| `stays-locked`.*from job-1\]\(.*from job-2\]\(/);
     expect(body).not.toContain('@someone');
     expect(decode(body, 'evidence')).toEqual(record);
     expect(holdsForm(body)).toBe(false);

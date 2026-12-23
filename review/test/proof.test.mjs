@@ -43,12 +43,14 @@ function zip(files, { claimedSize } = {}) {
 
 function run(id, over = {}) {
   const home = { full_name: REPO };
-  return { id, name: 'CI', head_sha: HEAD, status: 'completed', conclusion: 'success', html_url: `https://example.test/runs/${String(id)}`, repository: home, head_repository: home, ...over };
+  return { id, name: 'CI', workflow_id: 1, path: '.github/workflows/ci.yml', head_sha: HEAD, status: 'completed', conclusion: 'success', html_url: `https://example.test/runs/${String(id)}`, repository: home, head_repository: home, ...over };
 }
 
-function github(runs) {
+const named = (job, { leg = 0, attempt = 1 } = {}) => `evidence-${job}-${String(leg)}-${String(attempt)}-0a1b2c3d`;
+
+function github(runs, more = []) {
   const asked = [];
-  const artifacts = runs.flatMap(({ files, artifact = {}, ...one }) => (files ? [{ id: one.id * 10, name: 'evidence-test-1', size_in_bytes: 100, expired: false, created_at: `2026-12-23T10:0${String(one.id)}:00Z`, run: one.id, files, ...artifact }] : []));
+  const artifacts = more.concat(runs.flatMap(({ files, artifact = {}, ...one }) => (files ? [{ id: one.id * 10, name: named('test'), size_in_bytes: 100, expired: false, created_at: `2026-12-23T10:0${String(one.id)}:00Z`, run: one.id, files, ...artifact }] : [])));
   return {
     asked,
     pages: (path) => {
@@ -71,7 +73,7 @@ describe('the proof', () => {
     for (const conclusion of ['success', 'failure']) {
       const { files, missing } = proof([run(1, { conclusion, files: [['other.png', PNG], ['badge-shows.png', PNG]] })]);
       expect(missing).toEqual([]);
-      expect(files).toEqual([{ id: 'badge-shows', name: 'badge-shows.png', content: PNG, artifact: 10, url: 'https://example.test/runs/1' }]);
+      expect(files).toEqual([{ id: 'badge-shows', name: 'badge-shows.png', job: 'test-0', workflow: 'CI', path: 'test-0-10/badge-shows.png', content: PNG, artifact: 10, url: 'https://example.test/runs/1' }]);
     }
   });
 
@@ -87,22 +89,75 @@ describe('the proof', () => {
 
   it('is only looked for in evidence that is still there and not too big', () => {
     const files = [['badge-shows.png', PNG]];
-    for (const artifact of [{ name: 'reports' }, { expired: true }, { size_in_bytes: policy.evidence.maxTotalMB * 1024 * 1024 + 1 }]) {
+    for (const artifact of [{ name: 'reports' }, { name: 'evidence-../../x-0-1-0a1b2c3d' }, { expired: true }, { size_in_bytes: policy.evidence.maxTotalMB * 1024 * 1024 + 1 }]) {
       const from = github([run(1, { files, artifact })]);
       expect(findProof(REPO, HEAD, [badge], from).missing).toEqual([badge]);
       expect(from.asked.some((path) => path.endsWith('/zip'))).toBe(false);
     }
   });
 
-  it('is the newest one, and may be spread over several runs', () => {
+  it('may be spread over several workflows, and is the newest of each job', () => {
     const newer = Buffer.concat([PNG, Buffer.from('2')]);
     const { files, missing } = proof(
-      [run(1, { files: [['badge-shows.png', PNG], ['tests.xml', TESTS]] }), run(2, { files: [['badge-shows.png', newer]] })],
+      [run(1, { files: [['badge-shows.png', PNG]] }), run(2, { files: [['badge-shows.png', newer]] }), run(3, { workflow_id: 2, files: [['tests.xml', TESTS]] })],
       [badge, locked],
     );
     expect(missing).toEqual([]);
-    expect(files.map((file) => [file.name, file.artifact])).toEqual([['badge-shows.png', 20], ['stays-locked.xml', 10]]);
+    expect(files.map((file) => [file.name, file.artifact])).toEqual([['badge-shows.png', 20], ['stays-locked.xml', 30]]);
     expect(files[0].content).toEqual(newer);
+  });
+
+  describe('of one test that ran in several jobs', () => {
+    const FAILED = '<testcase classname="LockTest" name="swiping while locked"><failure message="it moved"/></testcase>';
+    const results = (test) => [['tests.xml', Buffer.from(`<testsuite>${test}</testsuite>`)]];
+    const made = (id, name, files, over = {}) => ({ id, name, files, run: 1, size_in_bytes: 100, expired: false, created_at: `2026-12-23T11:0${String(id % 10)}:00Z`, ...over });
+    const outcomes = (artifacts, runs = [run(1)]) => {
+      const { files, missing, problems } = findProof(REPO, HEAD, [locked], github(runs, artifacts));
+      expect({ missing, problems }).toEqual({ missing: [], problems: [] });
+      return files.map((file) => [file.job, file.artifact, file.content.toString().includes('<failure') ? 'failed' : 'passed']).sort();
+    };
+
+    it('holds what every job says, so a pass never hides a failure', () => {
+      const unit = made(11, named('unit'), results(FAILED));
+      const device = made(12, named('device-tests'), results(CASE));
+      const both = [['device-tests-0', 12, 'passed'], ['unit-0', 11, 'failed']];
+      expect(outcomes([unit, device])).toEqual(both);
+      expect(outcomes([device, { ...unit, created_at: '2026-12-23T12:00:00Z' }])).toEqual(both);
+    });
+
+    it('holds every leg of a matrix, and all that one job uploaded', () => {
+      expect(outcomes([made(11, named('unit', { leg: 0 }), results(FAILED)), made(12, named('unit', { leg: 1 }), results(CASE))])).toEqual([['unit-0', 11, 'failed'], ['unit-1', 12, 'passed']]);
+      expect(outcomes([made(11, named('unit'), results(FAILED)), made(12, named('unit'), results(CASE))])).toEqual([['unit-0', 11, 'failed'], ['unit-0', 12, 'passed']]);
+    });
+
+    it('holds only the newest attempt of a job that ran again, beside the jobs that did not', () => {
+      const first = made(11, named('unit'), results(FAILED));
+      const again = made(13, named('unit', { attempt: 2 }), results(CASE));
+      const device = made(12, named('device-tests'), results(CASE));
+      expect(outcomes([first, again, device])).toEqual([['device-tests-0', 12, 'passed'], ['unit-0', 13, 'passed']]);
+      expect(outcomes([made(11, named('unit', { attempt: 9 }), results(CASE)), made(13, named('unit', { attempt: 10 }), results(FAILED))])).toEqual([['unit-0', 13, 'failed']]);
+    });
+
+    it('holds only the newest run of a workflow, but every workflow', () => {
+      const runs = [run(1), run(2), run(3, { workflow_id: 2 })];
+      const artifacts = [made(11, named('unit', { attempt: 2 }), results(FAILED)), made(12, named('unit'), results(CASE), { run: 2 }), made(13, named('unit'), results(FAILED), { run: 3 })];
+      expect(outcomes(artifacts, runs)).toEqual([['unit-0', 12, 'passed'], ['unit-0', 13, 'failed']]);
+    });
+
+    it('gives each file a place of its own', () => {
+      const { files } = findProof(REPO, HEAD, [locked], github([run(1)], [made(11, named('unit'), results(FAILED)), made(12, named('unit'), results(CASE))]));
+      expect(files.map((file) => file.path).sort()).toEqual(['unit-0-11/stays-locked.xml', 'unit-0-12/stays-locked.xml']);
+    });
+
+    it('says so when something could hide a result', () => {
+      const good = made(11, named('unit'), results(CASE));
+      const problem = (over, test = CASE) => findProof(REPO, HEAD, [locked], github([run(1)], [good, made(12, named('device-tests'), results(test), over)])).problems;
+      expect(problem({})).toEqual([]);
+      expect(problem({ expired: true })).toEqual([expect.stringContaining('expired')]);
+      expect(problem({ size_in_bytes: policy.evidence.maxTotalMB * 1024 * 1024 + 1 })).toEqual([expect.stringContaining('MB')]);
+      expect(problem({ files: Buffer.from('not a zip') })).toEqual([expect.stringContaining('not a zip')]);
+      expect(problem({}, CASE.repeat(21))).toEqual([expect.stringContaining('21 tests')]);
+    });
   });
 
   it('of a test is its own result, out of every report of the job', () => {
@@ -114,6 +169,7 @@ describe('the proof', () => {
   it('is not taken from a run that is still going, which is named', () => {
     const result = proof([run(1, { status: 'in_progress', conclusion: null, files: [['badge-shows.png', PNG]] })]);
     expect(result).toMatchObject({ files: [], missing: [badge], runs: 1, running: [{ name: 'CI', url: 'https://example.test/runs/1' }] });
+    for (const over of [{ status: 'waiting' }, { status: 'in_progress', path: '.github/workflows/ai-review.yml' }]) expect(proof([run(1, over)]).running).toEqual([]);
   });
 
   it('is never a file with a hostile name, a wrong type or broken content', () => {
@@ -123,10 +179,10 @@ describe('the proof', () => {
     expect(proof([run(1, { files: Buffer.from('not a zip') })]).missing).toEqual([badge]);
   });
 
-  it('stops at a limited number of downloads', () => {
-    const many = Array.from({ length: policy.evidence.maxArtifacts + 5 }, (_, index) => run(index + 1, { files: [['other.png', PNG]] }));
+  it('stops at a limited number of downloads, and says that there was more', () => {
+    const many = Array.from({ length: policy.evidence.maxArtifacts + 5 }, (_, index) => run(index + 1, { workflow_id: index, files: [['other.png', PNG]] }));
     const from = github(many);
-    findProof(REPO, HEAD, [badge], from);
+    expect(findProof(REPO, HEAD, [badge], from).problems).toEqual([expect.stringContaining('25')]);
     expect(from.asked.filter((path) => path.endsWith('/zip'))).toHaveLength(policy.evidence.maxArtifacts);
   });
 });

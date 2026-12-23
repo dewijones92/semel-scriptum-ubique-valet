@@ -18,6 +18,7 @@ runs:
       env:
         EVIDENCE_FOLDER: ${{ inputs.folder }}
         EVIDENCE_REPORTS: ${{ inputs.reports }}
+        EVIDENCE_LEG: ${{ strategy.job-index }}
       run: node "$GITHUB_ACTION_PATH/main.mjs"
     - name: Upload them
       if: steps.check.outputs.name

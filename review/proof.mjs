@@ -1,5 +1,5 @@
 import { inflateRawSync } from 'node:zlib';
-import { ARTIFACT, MB, TESTS, fileProblem, namesFor, reportOf, testsCalled } from '../lib/evidence.mjs';
+import { MB, TESTS, fileProblem, namesFor, partsOf, reportOf, testsCalled } from '../lib/evidence.mjs';
 import { policy } from '../lib/form.mjs';
 import * as github from '../lib/github.mjs';
 import { log } from './log.mjs';
@@ -10,6 +10,7 @@ const END_BYTES = 22;
 const ENTRY = 0x02014b50;
 const DEFLATED = 8;
 const MAX_TESTS = 20;
+const GATE = '.github/workflows/ai-review.yml';
 
 export function fileIn(zip, wanted) {
   const end = zip.lastIndexOf(END);
@@ -32,49 +33,55 @@ export function fileIn(zip, wanted) {
 function proofIn(zip, claim) {
   if (claim.test) {
     const tests = testsCalled(fileIn(zip, TESTS)?.toString('utf8') ?? '', claim.test);
-    if (tests.length > MAX_TESTS) log(`${String(tests.length)} tests are called "${claim.test}", so only the first ${String(MAX_TESTS)} are shown`);
-    return tests.length > 0 ? { name: `${claim.id}.xml`, content: Buffer.from(reportOf(tests.slice(0, MAX_TESTS))) } : null;
+    if (tests.length > MAX_TESTS) throw new Error(`${String(tests.length)} tests fit "${claim.test}", over the limit of ${String(MAX_TESTS)}. Use more of the name in the claim`);
+    return tests.length > 0 ? { name: `${claim.id}.xml`, content: Buffer.from(reportOf(tests)) } : null;
   }
   for (const name of namesFor(claim)) {
     const content = fileIn(zip, name);
     const problem = content && fileProblem(name, content);
-    if (problem) log(`left out ${problem}`);
-    else if (content) return { name, content };
+    if (problem) throw new Error(problem);
+    if (content) return { name, content };
   }
   return null;
+}
+
+function newestOfEachJob(artifacts) {
+  const replaces = (other, one) =>
+    other.run.workflow_id === one.run.workflow_id && other.job === one.job && (other.run.id - one.run.id || other.attempt - one.attempt) > 0;
+  return artifacts.filter((one) => !artifacts.some((other) => replaces(other, one)));
 }
 
 export function findProof(repo, sha, claims, { pages, download } = github) {
   const runs = pages(`repos/${repo}/actions/runs?head_sha=${sha}`, 'workflow_runs').filter(
     (run) => run.head_sha === sha && run.repository?.full_name === repo && run.head_repository?.full_name === repo,
   );
-  const artifacts = runs
+  const made = runs
     .filter((run) => run.status === 'completed' && ['success', 'failure'].includes(run.conclusion))
-    .flatMap((run) => pages(`repos/${repo}/actions/runs/${String(run.id)}/artifacts`, 'artifacts').map((artifact) => ({ ...artifact, url: run.html_url })))
-    .filter((artifact) => artifact.name.startsWith(ARTIFACT) && !artifact.expired)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id);
-  log(`${String(runs.length)} run(s) of ${sha.slice(0, 7)}, with ${String(artifacts.length)} artifact(s) of evidence`);
-  const found = new Map();
-  for (const { id, name, size_in_bytes: size, url } of artifacts.slice(0, maxArtifacts)) {
-    const wanted = claims.filter((claim) => !found.has(claim.id));
-    if (wanted.length === 0) break;
-    if (size > maxTotalMB * MB) {
-      log(`left out ${name}: it is over ${String(maxTotalMB)} MB`);
+    .flatMap((run) => pages(`repos/${repo}/actions/runs/${String(run.id)}/artifacts`, 'artifacts').map((artifact) => ({ ...artifact, ...partsOf(artifact.name), run })))
+    .filter((artifact) => artifact.job);
+  const artifacts = newestOfEachJob(made);
+  log(`${String(runs.length)} run(s) of ${sha.slice(0, 7)}, with ${String(made.length)} artifact(s) of evidence, of which these are the newest of their job: ${artifacts.map(({ id, name }) => `${name} (${String(id)})`).join(', ') || 'none'}`);
+  const problems = artifacts.length > maxArtifacts ? [`CI made ${String(artifacts.length)} artifacts of evidence, over the limit of ${String(maxArtifacts)}`] : [];
+  const files = [];
+  for (const { id, name, job, run, expired, size_in_bytes: size } of artifacts.slice(0, maxArtifacts)) {
+    if (expired || size > maxTotalMB * MB) {
+      problems.push(`${name} ${expired ? 'has expired' : `is over ${String(maxTotalMB)} MB`}`);
       continue;
     }
     const zip = download(`repos/${repo}/actions/artifacts/${String(id)}/zip`);
-    for (const claim of wanted)
+    for (const claim of claims)
       try {
         const file = proofIn(zip, claim);
-        if (file) found.set(claim.id, { id: claim.id, ...file, artifact: id, url });
+        if (file) files.push({ id: claim.id, ...file, job, workflow: run.name, path: `${job}-${String(id)}/${file.name}`, artifact: id, url: run.html_url });
       } catch (error) {
-        log(`could not read the proof of ${claim.id} in ${name}: ${error.message}`);
+        problems.push(`${claim.id} in ${name}: ${error.message}`);
       }
   }
   return {
-    files: claims.flatMap((claim) => found.get(claim.id) ?? []),
-    missing: claims.filter((claim) => !found.has(claim.id)),
+    files,
+    missing: claims.filter((claim) => !files.some((file) => file.id === claim.id)),
+    problems,
     runs: runs.length,
-    running: runs.filter((run) => run.status !== 'completed').map((run) => ({ name: run.name, url: run.html_url })),
+    running: runs.filter((run) => !['completed', 'waiting'].includes(run.status) && !run.path.startsWith(GATE)).map((run) => ({ name: run.name, url: run.html_url })),
   };
 }
