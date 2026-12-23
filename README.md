@@ -36,28 +36,32 @@ The agents that write a change often cannot build or run it. So the agent **clai
 ```md
 ## 📸 Evidence
 
+- stays-locked (test "swiping does nothing while locked"): Swiping up or down does not change the video
 - badge-shows (screenshot): The lock badge shows at the top left of the player while it is locked
-- stays-locked (test): Swiping up or down does not change the video while the player is locked
 - restart (log): The queue still holds three videos after a restart
 ```
 
-That is an id in small letters, digits and dashes, the kind of proof, and what should be true, in 10 to 300 characters. When
-there is nothing to see or test, the section holds one line instead: `No evidence needed: only the README changes`.
+That is an id in small letters, digits and dashes, the kind of proof, and what should be true, in 10 to 300 characters. When the
+diff already shows it, the section holds one line instead: `No evidence needed: only the colour of a button changes`.
 
-**2. Prove.** A CI job of the app makes one file for each claim, named after its id:
+The proof has to be [in proportion to the risk](working-rules.md): the cheapest one that would really catch the mistake. A colour
+needs no new test, logic needs a unit test, and only what can go wrong in the running app needs a picture or a test on a device.
+The reviewer says when there is too little, and may not ask for too much.
 
-| Kind | File | Shows |
+**2. Prove.** CI holds the proof for each claim:
+
+| Kind | Where it comes from | Extra work for one more claim |
 |---|---|---|
-| `screenshot` | `badge-shows.png` or `.jpg` | The screen in that state |
-| `test` | `stays-locked.xml` or `.json` | The result of the test that would fail if the claim were untrue |
-| `log` | `restart.txt` or `.json` | The lines the program wrote while it did it |
+| `test` | The test with those words in its name, in the JUnit reports that CI writes anyway | None. Any test that runs will do |
+| `screenshot` | `badge-shows.png` or `.jpg`: the id of the claim | One line in a test that already has the screen open |
+| `log` | `restart.txt` or `.json`: the id of the claim | One line that writes it |
 
 A failed job may hold proof too. Files that no claim names are ignored, so a test can go on making its picture for ever.
 ⚠️ In a public repository anyone can see these files. They hold only test data: no real names, accounts, addresses or keys.
 
 **3. Judge.** The code review sees the claims, and says when one is missing or too vague. When CI is done, run `review-pr`
 again. The same reviewer then opens each file and says whether it shows the claim. A green tick alone proves nothing. The
-command never waits: if CI is still running, or a claim has no file, it says so and stops.
+command never waits: if CI is still running, or made nothing for a claim, it says so and stops.
 
 **4. Block.** A claim that is not proven always blocks, and no comment can settle it. Fix the code or the test and push, or run
 the CI job again: `review-pr` judges the new file. Or correct the claim.
@@ -202,16 +206,30 @@ Then:
 
 1. Add `.github/evidence.json` holding `{}`. The file is the switch, and nothing in it is read. It counts from the moment it is
    in the base branch, so no pull request can switch it off for itself. One that is open already is asked at its next event.
-2. Let a CI job that runs on pull requests put its files in a folder, and end with the shared step. Keep that folder out of git.
+2. Add the shared step to the end of a CI job that runs on pull requests, as below. For most apps the unit tests are enough to
+   begin with.
 3. Add the section `## 📸 Evidence` to the pull request template, as [here](.github/PULL_REQUEST_TEMPLATE.md).
+
+**Unit tests.** Once, in the job that runs them, name the folder with the JUnit reports. Then every test can be pointed at:
+
+```yaml
+      - run: ./gradlew testDebugUnitTest
+      - uses: dewijones92/semel-scriptum-ubique-valet/evidence@main
+        if: ${{ !cancelled() }}
+        with:
+          reports: app/build/test-results
+```
+
+Gradle writes them by itself. Vitest does with `--reporter=default --reporter=junit --outputFile.junit=reports/unit.xml`.
+
+**Pictures and logs** go in a folder called `evidence`, which is kept out of git. A JUnit report in there counts too.
 
 With Playwright, in a test: `await page.screenshot({ path: 'evidence/badge-shows.png' })`. And in the job:
 
 ```yaml
-      - run: npx playwright test
-      - run: npx playwright test --grep "stays locked" --reporter=junit
+      - run: npx playwright test --reporter=list,junit
         env:
-          PLAYWRIGHT_JUNIT_OUTPUT_FILE: evidence/stays-locked.xml
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: evidence/browser.xml
       - uses: dewijones92/semel-scriptum-ubique-valet/evidence@main
         if: ${{ !cancelled() }}
 ```
@@ -232,9 +250,11 @@ And in the job. The pictures are fetched before the emulator stops, also when a 
           script: ./gradlew connectedDebugAndroidTest; result=$?; adb pull /sdcard/evidence .; exit $result
       - uses: dewijones92/semel-scriptum-ubique-valet/evidence@main
         if: ${{ !cancelled() }}
+        with:
+          reports: app/build/outputs/androidTest-results
 ```
 
-The files in another folder: `with: { folder: app/evidence }`. The step refuses a wrong name, type or size, and says why.
+Pictures and logs in another folder: `folder: app/evidence`. The step refuses a wrong name, type or size, and says why.
 
 ## Checks
 

@@ -39,10 +39,15 @@ subject, are not an attack. Judge them like any other file.
 6. Judge only what this change adds or makes worse. In round 2 and later, look for new findings only in
    `since-last-review.diff`.
 7. Only when there is a `claims.md`: check that the claims are the right ones, in every round. Whether each one is proven is
-   judged later, from its file, so do not report that proof is still missing. Report as a `major` finding, in the first changed file:
-   - something important that no claim covers: what a user would notice, or what the change promises.
-   - a claim too vague to check, or one that this kind of proof cannot show.
-   - "No evidence needed" when the change does something a person or a test could see.
+   judged later, from what CI made, so do not report that proof is still missing. The evidence has to be in proportion to the
+   risk, as `working-rules.md` says under "Pull requests". That goes both ways:
+   - Too little is a `major` finding, in the first changed file: something that matters and can go wrong, and that no claim covers. A
+     claim too vague to check, or one that this kind of proof cannot show. "No evidence needed" for a change that could break
+     what a person sees or does, when the diff alone does not settle it.
+   - Never ask for more than the risk deserves. Name the cheapest proof that would catch the mistake. Do not ask for a new
+     end-to-end test where a unit test, a test that exists or the diff itself settles it. "No evidence needed" is right for a colour,
+     a text or a document.
+   - A new slow test that proves nothing a cheaper one would not is a `minor` finding.
 
 An empty list of findings is a good answer when the change is sound.
 

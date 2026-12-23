@@ -13,7 +13,7 @@
   },
   "tool": { "repo": "dewijones92/semel-scriptum-ubique-valet", "branch": "main", "overlapMinutes": 15 },
   "evidence": {
-    "kinds": { "screenshot": [".png", ".jpg"], "test": [".xml", ".json"], "log": [".txt", ".json"] },
+    "files": { "screenshot": [".png", ".jpg"], "log": [".txt", ".json"] },
     "maxClaims": 12,
     "maxFiles": 50,
     "maxFileMB": 5,

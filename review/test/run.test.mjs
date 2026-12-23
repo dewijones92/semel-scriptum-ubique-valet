@@ -158,7 +158,7 @@ describe('review-pr does whatever is next', () => {
     save({ runs: [{ ...world.runs[0], status: 'in_progress', conclusion: null }] });
     expect(await reviewPr()).toMatch(/still running.*CI.*Run review-pr 7 again/);
     save({ runs: world.runs.map((one) => ({ ...one, status: 'completed', conclusion: 'success' })), artifacts: [] });
-    expect(await reviewPr()).toMatch(/no file for badge-shows.*badge-shows\.png or badge-shows\.jpg/);
+    expect(await reviewPr()).toMatch(/nothing for badge-shows.*badge-shows\.png or badge-shows\.jpg/);
     save({ runs: [] });
     expect(await reviewPr()).toContain('CI has not run');
     expect(asked()).toHaveLength(1);
