@@ -143,7 +143,7 @@ describe('what settles a finding', () => {
 
 describe('rounds', () => {
   it('counts full reviews in time order, leaving out chat replies and other people', () => {
-    const reply = { ...round(2), id: 9, body: 'a reply' };
+    const reply = { ...round(2), id: 9, body: '' };
     const person = { ...round(2), id: 8, user: { login: 'someone' } };
     const { findings, rounds } = collectFindings([round(3), reply, person, round(1)], [thread(3, 'Minor')], [], policy);
     expect(rounds).toBe(2);
@@ -194,6 +194,19 @@ describe('a real CodeRabbit review', () => {
     const [review] = real;
     const changed = { ...round(1), body: review.body.replaceAll('layout:v1', 'layout:v2') };
     expect(judge([changed]).state).toBe('failure');
+  });
+
+  it('blocks when the comments it lists are fewer than it says', () => {
+    for (const review of real) {
+      const body = review.body.replaceAll('<!-- cr-comment:v1:', '<!-- cr-comment:v2:');
+      const everyId = new Set([...review.threads.flatMap(commentIds), ...[...body.matchAll(/#finding-(\w+)/g)].map((m) => m[1])]);
+      expect(bodyFindings(body, everyId).some((f) => f.kind === 'unreadable')).toBe(true);
+    }
+  });
+
+  it('counts any review text it does not know as a round with something open', () => {
+    expect(judge([{ ...round(1), body: '## Findings v9 - Major: SQL injection' }]).state).toBe('failure');
+    expect(judge([{ ...round(1), body: '' }]).rounds ?? 0).toBe(0);
   });
 
   it('blocks when an inline comment it lists has no thread', () => {

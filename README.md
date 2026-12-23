@@ -59,7 +59,7 @@ on:
   pull_request_review:
     types: [submitted]
   issue_comment:
-    types: [created, edited]
+    types: [created, edited, deleted]
   check_run:
     types: [created, completed]
   workflow_dispatch:
