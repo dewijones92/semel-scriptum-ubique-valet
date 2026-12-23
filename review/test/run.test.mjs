@@ -48,7 +48,7 @@ const { appendFileSync, existsSync, readFileSync } = require('node:fs');
 const prompt = readFileSync(0, 'utf8');
 const seen = (name) => (existsSync(name) ? readFileSync(name).toString('hex') : null);
 const claims = existsSync('claims.md') ? readFileSync('claims.md', 'utf8') : null;
-appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/badge-shows.png'), request: existsSync('request.md') }) + '\\n');
+appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md') }) + '\\n');
 const { proven } = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
 const form = prompt.startsWith('# Judge the evidence')
   ? { claims: [{ id: 'badge-shows', proven, why: 'The picture shows what it shows.' }] }
@@ -100,8 +100,8 @@ beforeEach(() => {
     proven: true,
     reviews: [],
     pr: { number: 7, title: 'feat: a badge', body: BODY, state: 'open', commits: 1, author_association: 'OWNER', user: { login: 'someone' }, base: { ref: 'main' }, head: { sha, repo: home } },
-    runs: [{ id: 1, name: 'CI', head_sha: sha, status: 'completed', conclusion: 'success', html_url: 'https://example.test/runs/1', repository: home, head_repository: home }],
-    artifacts: [{ id: 10, name: 'evidence-test-1', size_in_bytes: 100, expired: false, created_at: '2026-12-23T10:00:00Z' }],
+    runs: [{ id: 1, name: 'CI', workflow_id: 1, path: '.github/workflows/ci.yml', head_sha: sha, status: 'completed', conclusion: 'success', html_url: 'https://example.test/runs/1', repository: home, head_repository: home }],
+    artifacts: [{ id: 10, name: 'evidence-test-0-1-0a1b2c3d', size_in_bytes: 100, expired: false, created_at: '2026-12-23T10:00:00Z' }],
     zip: storedZip('badge-shows.png', Buffer.from(PNG, 'hex')).toString('base64'),
   });
   vi.spyOn(console, 'log').mockImplementation((line) => said.push(line));
@@ -133,8 +133,8 @@ describe('review-pr does whatever is next', () => {
     expect(await reviewPr()).toContain('1 claim not judged');
     expect(asked()).toMatchObject([{ claims: expect.stringContaining('badge-shows (screenshot)'), picture: null, request: true }]);
     expect(await reviewPr()).toContain('✅ Nothing left to deal with (round 1, 1 claim proven)');
-    expect(asked()[1]).toMatchObject({ claims: expect.stringContaining('evidence/badge-shows.png'), picture: PNG, request: false });
-    expect(reviews().at(-1).body).toMatch(/## 📸 Evidence: [\s\S]*✅[\s\S]*\[badge-shows\.png\]\(https:\/\/example\.test\/runs\/1\)/);
+    expect(asked()[1]).toMatchObject({ claims: expect.stringContaining('evidence/test-0-10/badge-shows.png'), picture: PNG, request: false });
+    expect(reviews().at(-1).body).toMatch(/## 📸 Evidence: [\s\S]*✅[\s\S]*\[badge-shows\.png from test-0\]\(https:\/\/example\.test\/runs\/1\)/);
     expect(await reviewPr()).toContain('✅');
     expect(asked()).toHaveLength(2);
   });
@@ -164,6 +164,30 @@ describe('review-pr does whatever is next', () => {
     expect(asked()).toHaveLength(1);
   });
 
+  it('waits for every job, because one that is still going may say the opposite', async () => {
+    await reviewPr();
+    save({ runs: [...world.runs, { ...world.runs[0], id: 2, name: 'Device tests', status: 'in_progress', conclusion: null }] });
+    expect(await reviewPr()).toMatch(/still running.*Device tests/);
+    expect(asked()).toHaveLength(1);
+  });
+
+  it('shows the judge the file of every job and which job that is, and records them all', async () => {
+    save({ artifacts: [...world.artifacts, { ...world.artifacts[0], id: 11, name: 'evidence-device-0-1-0a1b2c3d' }] });
+    await reviewPr();
+    await reviewPr();
+    const { claims } = asked()[1];
+    expect(claims).toContain('- evidence/test-0-10/badge-shows.png (job test-0 of the workflow CI)');
+    expect(claims).toContain('- evidence/device-0-11/badge-shows.png (job device-0 of the workflow CI)');
+    expect(decode(reviews().at(-1).body, 'evidence').artifacts).toEqual([10, 11]);
+  });
+
+  it('judges nothing when it cannot read all that CI made', async () => {
+    await reviewPr();
+    save({ artifacts: [...world.artifacts, { ...world.artifacts[0], id: 11, name: 'evidence-other-0-1-0a1b2c3d', expired: true }] });
+    expect(await reviewPr()).toMatch(/expired/);
+    expect(asked()).toHaveLength(1);
+  });
+
   it('judges a claim that was not proven again only when CI has made a new file', async () => {
     save({ proven: false });
     await reviewPr();
@@ -171,7 +195,7 @@ describe('review-pr does whatever is next', () => {
     save({ proven: true });
     expect(await reviewPr()).toContain('1 claim not proven');
     expect(asked()).toHaveLength(2);
-    save({ artifacts: [{ ...world.artifacts[0], id: 11 }] });
+    save({ artifacts: [...world.artifacts, { ...world.artifacts[0], id: 11, name: 'evidence-test-0-2-0a1b2c3d' }] });
     expect(await reviewPr()).toContain('✅');
     expect(asked()).toHaveLength(3);
   });

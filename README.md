@@ -63,6 +63,9 @@ A failed job may hold proof too. Files that no claim names are ignored, so a tes
 again. The same reviewer then opens each file and says whether it shows the claim. A green tick alone proves nothing. The
 command never waits: if CI is still running, or made nothing for a claim, it says so and stops.
 
+Every job counts. When a test ran in two jobs, or in two legs of a matrix, the reviewer sees both results, so a pass in one
+cannot hide a failure in the other. Running a job again replaces only what that job made before.
+
 **4. Block.** A claim that is not proven always blocks, and no comment can settle it. Fix the code or the test and push, or run
 the CI job again: `review-pr` judges the new file. Or correct the claim.
 

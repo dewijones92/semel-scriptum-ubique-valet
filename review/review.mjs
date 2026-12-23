@@ -91,9 +91,14 @@ export function prepare(repo, pr, result, folder) {
 
 function prepareEvidence(repo, pr, claims, files, folder) {
   checkOut(repo, pr, folder);
-  mkdirSync(join(folder, 'evidence'));
-  for (const { name, content } of files) writeFileSync(join(folder, 'evidence', name), content);
-  const told = claims.map((claim) => `## ${claim.id} (${labelOf(claim)})\n\n${claim.text}\n\nFile: evidence/${files.find((file) => file.id === claim.id).name}`);
+  for (const { path, content } of files) {
+    mkdirSync(join(folder, 'evidence', path, '..'), { recursive: true });
+    writeFileSync(join(folder, 'evidence', path), content);
+  }
+  const told = claims.map((claim) => {
+    const from = files.filter((file) => file.id === claim.id).map(({ path, job, workflow }) => `- evidence/${path} (job ${job} of the workflow ${inCell(workflow)})`);
+    return `## ${claim.id} (${labelOf(claim)})\n\n${claim.text}\n\nFiles:\n\n${from.join('\n')}`;
+  });
   writeFileSync(join(folder, 'claims.md'), `# Claims about: ${pr.title}\n\n${told.join('\n\n')}\n`);
 }
 
@@ -146,6 +151,10 @@ function codeReview({ repo, pr, before, by, folder }) {
   };
 }
 
+function artifactsOf(files) {
+  return [...new Set(files.map((file) => file.artifact))];
+}
+
 function evidenceReview({ repo, pr, before, by, folder, files }) {
   const { claims, text } = before.evidence;
   return {
@@ -155,7 +164,7 @@ function evidenceReview({ repo, pr, before, by, folder, files }) {
     schema: evidenceSchema,
     prepare: () => prepareEvidence(repo, pr, claims, files, folder),
     wrongIn: (form) => wrongClaims(form, claims),
-    recordOf: (form) => newJudgement(pr, by, form, text, [...new Set(files.map((file) => file.artifact))]),
+    recordOf: (form) => newJudgement(pr, by, form, text, artifactsOf(files)),
     bodyOf: (record) => evidenceBody(record, claims, files),
     postedIn: (result) => result.evidence?.judgements.length,
   };
@@ -190,10 +199,10 @@ export function evidenceBody(record, claims, files) {
   const { name, effort } = policy.reviewers[record.reviewer.family];
   const rows = claims.map((claim) => {
     const { proven, why } = record.form.claims.find((entry) => entry.id === claim.id);
-    const file = files.find((one) => one.id === claim.id);
-    return `| ${proven ? '✅' : '❌'} | \`${claim.id}\` (${inCell(labelOf(claim))}): ${inCell(claim.text)} | ${inCell(why)} [${file.name}](${file.url}) |`;
+    const links = files.filter((file) => file.id === claim.id).map((file) => `[${file.name} from ${file.job}](${file.url})`);
+    return `| ${proven ? '✅' : '❌'} | \`${claim.id}\` (${inCell(labelOf(claim))}): ${inCell(claim.text)} | ${inCell(why)} ${links.join(', ')} |`;
   });
-  const shown = [`${EVIDENCE_HEADING}${name} (${effort}) judged ${short(record.commit)}`, ['| | Claim | What the file from CI shows |', '|---|---|---|', ...rows].join('\n')];
+  const shown = [`${EVIDENCE_HEADING}${name} (${effort}) judged ${short(record.commit)}`, ['| | Claim | What the files from CI show |', '|---|---|---|', ...rows].join('\n')];
   return bodyWith(shown.join('\n\n'), encode(record, 'evidence'));
 }
 
@@ -239,13 +248,15 @@ function tell(number, result) {
 function proofFor(repo, pr, { claims, judged }) {
   const run = `review-pr ${String(pr.number)}`;
   const head = short(pr.head.sha);
-  const { files, missing, running, runs } = findProof(repo, pr.head.sha, claims);
-  const going = `CI is still running (${running.map(({ name, url }) => `${name}: ${url}`).join(', ')})`;
-  if (judged && files.every((file) => judged.record.artifacts.includes(file.artifact)))
-    return { wait: `The evidence for ${head} is judged already, and there is no newer file.${running.length > 0 ? ` ⏳ ${going}.` : ''}` };
+  const { files, missing, problems: unread, running, runs } = findProof(repo, pr.head.sha, claims);
+  if (running.length > 0)
+    return { wait: `⏳ CI is still running (${running.map(({ name, url }) => `${name}: ${url}`).join(', ')}), and every job counts. Run ${run} again when it is done.` };
+  if (unread.length > 0) return { wait: `❌ Not all the evidence for ${head} can be read, so nothing is judged. Put this right, then run ${run} again:\n- ${unread.join('\n- ')}` };
+  const used = artifactsOf(files);
+  if (judged && missing.length === 0 && used.length === judged.record.artifacts.length && used.every((id) => judged.record.artifacts.includes(id)))
+    return { wait: `The evidence for ${head} is judged already, and there is no newer file.` };
   if (missing.length === 0) return { files };
   const none = missing.map((claim) => `${claim.id} (${wantedFor(claim)})`).join(', ');
-  if (running.length > 0) return { wait: `⏳ ${going}, with nothing yet for ${none}. Run ${run} again when it is done.` };
   return { wait: `❌ ${runs > 0 ? 'CI is done, but there is' : `CI has not run on ${head}, so there is`} nothing for ${none}. Correct the name in the claim, or add what makes it and push. Then run ${run} again.` };
 }
 

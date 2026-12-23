@@ -1,8 +1,7 @@
-import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ARTIFACT, MB, TESTS, fileProblem, reportOf, testsIn } from '../lib/evidence.mjs';
+import { MB, TESTS, artifactName, fileProblem, reportOf, testsIn } from '../lib/evidence.mjs';
 import { policy } from '../lib/form.mjs';
 
 const { env } = process;
@@ -58,4 +57,4 @@ log(`${String(tests.length)} test result(s), and from ${folder}: ${kept.join(', 
 for (const problem of problems) console.error(`::error::👎 ${problem}`);
 if (problems.length > 0) process.exitCode = 1;
 else if (kept.length > 0)
-  appendFileSync(env['GITHUB_OUTPUT'], `name=${ARTIFACT}${env['GITHUB_JOB']}-${randomBytes(4).toString('hex')}\ndays=${String(keepDays)}\nfolder=${upload}\n`);
+  appendFileSync(env['GITHUB_OUTPUT'], `name=${artifactName(env['GITHUB_JOB'], env['EVIDENCE_LEG'] || '0', env['GITHUB_RUN_ATTEMPT'])}\ndays=${String(keepDays)}\nfolder=${upload}\n`);

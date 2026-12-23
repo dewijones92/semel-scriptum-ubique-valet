@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { partsOf } from '../../lib/evidence.mjs';
 import { policy } from '../../lib/form.mjs';
 
 const main = fileURLToPath(new URL('../main.mjs', import.meta.url));
@@ -11,7 +12,7 @@ const PNG = Buffer.from('89504e470d0a1a0a00', 'hex');
 
 const REPORT = (name) => `<testsuite><testcase classname="LockTest" name="${name}"/><system-out>noise</system-out></testsuite>`;
 
-function check(fill, reports = {}) {
+function check(fill, reports = {}, { places = 'build/results\n  other/results/  \ngone\n', ...more } = {}) {
   const top = mkdtempSync(join(tmpdir(), 'evidence-'));
   const folder = join(top, 'evidence');
   if (fill) {
@@ -23,8 +24,8 @@ function check(fill, reports = {}) {
     writeFileSync(join(top, name), text);
   }
   const output = join(top, 'output');
-  const EVIDENCE_REPORTS = 'build/results\nother/results  gone\n';
-  const result = spawnSync(process.execPath, [main], { cwd: top, encoding: 'utf8', env: { PATH: process.env.PATH, EVIDENCE_FOLDER: folder, EVIDENCE_REPORTS, GITHUB_JOB: 'e2e', GITHUB_OUTPUT: output, RUNNER_TEMP: top } });
+  const env = { PATH: process.env.PATH, EVIDENCE_FOLDER: folder, EVIDENCE_REPORTS: places, GITHUB_JOB: 'e2e', GITHUB_OUTPUT: output, GITHUB_RUN_ATTEMPT: '1', RUNNER_TEMP: top, ...more };
+  const result = spawnSync(process.execPath, [main], { cwd: top, encoding: 'utf8', env });
   const said = existsSync(output) ? readFileSync(output, 'utf8') : '';
   const upload = /^folder=(.*)$/m.exec(said)?.[1];
   return { ...result, output: said, upload: upload ? Object.fromEntries(readdirSync(upload).map((name) => [name, readFileSync(join(upload, name))])) : null };
@@ -35,7 +36,9 @@ describe('the files an app uploads', () => {
     const fill = (folder) => writeFileSync(join(folder, 'badge-shows.png'), PNG);
     const [one, two] = [check(fill), check(fill)];
     expect(one.status).toBe(0);
-    expect(one.output).toMatch(/^name=evidence-e2e-[0-9a-f]{8}$/m);
+    expect(one.output).toMatch(/^name=evidence-e2e-0-1-[0-9a-f]{8}$/m);
+    expect(check(fill, {}, { EVIDENCE_LEG: '3', GITHUB_RUN_ATTEMPT: '2' }).output).toMatch(/^name=evidence-e2e-3-2-[0-9a-f]{8}$/m);
+    expect(partsOf(/^name=(.*)$/m.exec(one.output)[1])).toEqual({ job: 'e2e-0', attempt: 1 });
     expect(one.output).toContain(`days=${String(policy.evidence.keepDays)}`);
     expect(two.output).not.toBe(one.output);
     expect(one.upload).toEqual({ 'badge-shows.png': PNG });
