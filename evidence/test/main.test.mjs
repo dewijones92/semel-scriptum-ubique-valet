@@ -55,6 +55,29 @@ describe('the files an app uploads', () => {
     expect(check(null, reports).upload).toHaveProperty(['tests.xml']);
   });
 
+  it('finds the reports by pattern, once each, and never in node_modules or .git', () => {
+    const at = ['build/results/a.xml', 'app/build/results/b.xml', 'core/my player/build/results/deep/c.xml', 'app/build/other/d.xml', 'app/rebuild/results/e.xml', 'node_modules/x/build/results/f.xml', 'app/node_modules/build/results/g.xml', '.git/build/results/h.xml'];
+    const reports = Object.fromEntries(at.map((path) => [path, REPORT(/(\w)\.xml$/.exec(path)[1])]));
+    const found = (places) => [...(check(null, reports, { places }).upload?.['tests.xml'] ?? '').toString().matchAll(/name="(\w)"/g)].map(([, name]) => name).sort().join('');
+    const expected = {
+      '**/build/results': 'abc',
+      './**/build/results/': 'abc',
+      '**/build/results\napp/build/results': 'abc',
+      'app/**': 'bde',
+      '*/build/results': 'b',
+      'core/my player/build/results': 'c',
+      '**/results/*.xml': 'abe',
+      'app/*/results': 'be',
+      '**/gone': '',
+      '**/build.results': '',
+    };
+    for (const [places, names] of Object.entries(expected)) expect(found(places), places).toBe(names);
+  });
+
+  it('says which pattern found nothing', () => {
+    expect(check(null, {}, { places: '**/gone' }).stdout).toContain('nothing fits **/gone');
+  });
+
   it('may be none, which it says', () => {
     for (const fill of [null, () => undefined]) expect(check(fill)).toMatchObject({ status: 0, output: '', stdout: expect.stringContaining('nothing to upload') });
   });

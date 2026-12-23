@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MB, TESTS, artifactName, fileProblem, reportOf, testsIn } from '../lib/evidence.mjs';
 import { policy } from '../lib/form.mjs';
+import { filesFitting } from './find.mjs';
 
 const { env } = process;
 const { keepDays, maxFiles, maxFileMB, maxTotalMB } = policy.evidence;
@@ -37,14 +38,13 @@ const problems = entries.slice(0, maxFiles).flatMap((entry) => {
 });
 if (entries.length > maxFiles) problems.push(`${String(entries.length)} files are too many: ${folder} may hold ${String(maxFiles)}`);
 
-for (const place of (env['EVIDENCE_REPORTS'] ?? '').split(/\s+/).filter(Boolean)) {
-  if (!existsSync(place)) {
-    log(`there is no ${place}, so it adds no test results`);
-    continue;
-  }
-  const reports = readdirSync(place, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith('.xml'));
-  for (const { parentPath, name } of reports) tests.push(...testsIn(readFileSync(join(parentPath, name), 'utf8')));
-}
+const patterns = (env['EVIDENCE_REPORTS'] ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+const reports = patterns.flatMap((pattern) => {
+  const found = filesFitting(pattern).filter((path) => path.endsWith('.xml'));
+  log(found.length > 0 ? `${String(found.length)} report(s) fit ${pattern}` : `nothing fits ${pattern}, so it adds no test results`);
+  return found;
+});
+for (const path of new Set(reports)) tests.push(...testsIn(readFileSync(path, 'utf8')));
 if (tests.length > 0) {
   const results = Buffer.from(reportOf(tests));
   if (results.length > maxFileMB * MB)
