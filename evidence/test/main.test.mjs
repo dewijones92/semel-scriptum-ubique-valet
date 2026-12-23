@@ -60,6 +60,8 @@ describe('the files an app uploads', () => {
     const reports = Object.fromEntries(at.map((path) => [path, REPORT(/(\w)\.xml$/.exec(path)[1])]));
     const found = (places) => [...(check(null, reports, { places }).upload?.['tests.xml'] ?? '').toString().matchAll(/name="(\w)"/g)].map(([, name]) => name).sort().join('');
     const expected = {
+      '.': 'abcde',
+      './': 'abcde',
       '**/build/results': 'abc',
       './**/build/results/': 'abc',
       '**/build/results\napp/build/results': 'abc',
