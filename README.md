@@ -58,6 +58,8 @@ GitHub starts no workflow when a thread is resolved. Any comment on the pull req
   only show when the programs run. Test those yourself.
 - It cannot read files outside the folder made for the review, so a pull request cannot trick it into posting a secret.
   Claude's `--restricted` sees to that for Opus, and deny rules for everything beside the folder do for Neon.
+- 🚨 Text that tries to steer the reviewer, for example by asking for secrets, is reported as a critical finding, so it
+  blocks. A model can still be fooled. Then the code under review could leave through a web address, but no other file.
 - It is held to the form, the commit, the base branch and the model in the policy. A review of an older commit, against
   another base or by another model does not count.
 - It is posted from the author's own account. The gate stops a forgotten or sloppy review, not someone who sets out to
