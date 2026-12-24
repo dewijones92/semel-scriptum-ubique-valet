@@ -22,6 +22,12 @@ The rules for agents in all my repositories, so that no repository repeats them.
 - **Every change is one.** Nothing is pushed straight to the default branch.
 - **Prefer fewer, bigger ones.** Each costs a build, a review and a deploy. Put related work into one, with a commit for each
   step. Start a separate one only for unrelated work, or for something urgent.
+- **When several wait to go out, release them in sensible bundles**, not one at a time.
+  - Together: small fixes, and changes that touch the same files.
+  - Alone: what is risky or hard to undo, such as library updates, stored data, sign-in, big features, or anything that updates
+    the machine it runs on. An urgent fix does not wait for a bundle.
+  - Run the checks on the whole bundle before it goes in, and keep a merge commit for each change, so that one can be reverted
+    alone. Say what is in each release.
 - **One builds, another reviews.** Run `review-pr <number>` after you open it and after each push. Check each finding against
   the code, then fix it or say why not. [How that works](README.md).
 - **The reviewer leaves style to CI.** Line length, unused imports, function counts, formatting and other lint or detekt
