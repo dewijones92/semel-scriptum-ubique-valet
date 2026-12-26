@@ -7,6 +7,8 @@ import { labelOf, wantedFor } from '../lib/evidence.mjs';
 import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, policy, problems, withoutMarkers } from '../lib/form.mjs';
 import { postOnce, readPullRequest } from '../lib/github.mjs';
 import { inCell, judge, plain, reviewedAsAsked, short } from '../lib/judge.mjs';
+import { checkBeside } from '../settings/beside.mjs';
+import { tellSettings } from '../settings/command.mjs';
 import { log } from './log.mjs';
 import { findProof } from './proof.mjs';
 import { askReviewer, familyFrom, stopReviewer } from './reviewers.mjs';
@@ -17,7 +19,7 @@ const MAX_FORM = 45_000;
 const GIT_TIMEOUT_MS = 180_000;
 const REVIEW_TIMEOUT_MS = 8 * 60_000;
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
-const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--again] [--dry-run [--local]] [--any-author]';
+const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--again] [--dry-run [--local]] [--any-author]\n   or: review-pr --settings [--repo owner/name | --all]';
 const NOT_ON_MAIN = '0'.repeat(40);
 
 function sh(command, args, cwd) {
@@ -271,14 +273,27 @@ export async function run(args, tool) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { repo: { type: 'string' }, with: { type: 'string' }, again: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'any-author': { type: 'boolean' } },
+    options: {
+      repo: { type: 'string' },
+      with: { type: 'string' },
+      again: { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+      'any-author': { type: 'boolean' },
+      settings: { type: 'boolean' },
+      all: { type: 'boolean' },
+    },
   });
+  const repoHere = () => values.repo ?? sh('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);
+  if (values.settings) {
+    if (positionals.length > 0 || (values.all && values.repo)) throw new Error(USAGE);
+    return tellSettings(values.all ? null : repoHere());
+  }
   const number = Number(positionals[0]);
   const family = values.with ?? familyFrom(process.env);
-  if (!Number.isInteger(number) || number < 1 || positionals.length !== 1) throw new Error(USAGE);
+  if (!Number.isInteger(number) || number < 1 || positionals.length !== 1 || values.all) throw new Error(USAGE);
   if (!tool && !values['dry-run']) throw new Error('--local runs a copy that may differ from main, so it only works with --dry-run');
   if (!Object.hasOwn(policy.reviewers, family ?? '')) throw new Error(`say who reviews: --with ${Object.keys(policy.reviewers).join(' or --with ')}`);
-  const repo = values.repo ?? sh('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);
+  const repo = repoHere();
   const read = readPullRequest(repo, number);
   const { pr } = read;
   const before = judge(read);
@@ -304,7 +319,11 @@ export async function run(args, tool) {
   }
   const { name, effort } = policy.reviewers[family];
   const folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
-  const cleanUp = () => rmSync(folder, { recursive: true, force: true });
+  const settings = checkBeside(repo);
+  const cleanUp = () => {
+    settings.stop();
+    rmSync(folder, { recursive: true, force: true });
+  };
   const onSignal = (signal) => {
     stopReviewer();
     cleanUp();
@@ -319,12 +338,16 @@ export async function run(args, tool) {
     const started = Date.now();
     const record = await fillIn(job, family, folder);
     log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s`);
-    if (values['dry-run']) return console.log(job.bodyOf(record));
+    if (values['dry-run']) {
+      console.log(job.bodyOf(record));
+      return await settings.tell();
+    }
     const now = readPullRequest(repo, number);
     const moved = movedOn({ pr, result: before }, { pr: now.pr, result: judge(now) }, job.postedIn);
     if (moved) throw new Error(`${moved} during this review, so it was not posted. Run review-pr ${String(number)} again`);
     postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body: job.bodyOf(record) });
     tell(number, judge(readPullRequest(repo, number)));
+    await settings.tell();
   } finally {
     cleanUp();
     for (const signal of Object.keys(SIGNALS)) process.off(signal, onSignal);

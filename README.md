@@ -11,6 +11,7 @@ repository that uses it follows on its next pull request.
 | [`evidence/`](evidence/action.yml) | 📸 Uploads the files from CI that show a change works. The reviewer then [judges them](review/evidence.md) |
 | [`lib/form.mjs`](lib/form.mjs) | 🧩 The one definition of the forms. The reviewer has to fill them in, and the gate refuses anything else |
 | [`gate/`](gate/action.yml) | 🚦 Reads the forms, applies the policy and sets the `AI review` status to ✅ or ❌ |
+| [`settings/`](settings/check.mjs) | 🧭 Compares a repository's GitHub settings with these rules, and says what differs. It never changes one |
 | [`quality/`](quality/action.yml) | 🔎 Checks the title, the description, and every tracked file (size, secrets, YAML, links) |
 | [`default.json`](default.json) | ⬆️ The base Renovate settings |
 
@@ -148,7 +149,42 @@ Run it inside the project, or add `--repo owner/name`. It knows whether Claude o
 It only reviews pull requests by the owner of the repository or by a bot in `exemptBots`. One by anybody else costs quota and
 may hold text written to trick the reviewer, so the owner has to ask for it: `--any-author`.
 
+## Do the settings still follow the rules? 🧭
+
+The files are shared, but GitHub's settings are set by hand in each repository, so they drift. The expected ones are under
+`repository` in [`policy.json`](policy.json). This compares a repository with them:
+
+```sh
+review-pr --settings                     # the repository you are in
+review-pr --settings --repo owner/name
+review-pr --settings --all               # every repository of the owner that uses these workflows
+```
+
+`review-pr` is `node semel-scriptum-ubique-valet/review/main.mjs`. Every review also runs this beside it, and prints the answer
+after its own. It blocks nothing, is not part of the review that is posted, and a review waits at most 3 seconds for it.
+
+| Mark | Meaning |
+|---|---|
+| ❌ | Not as in the rules, with how to fix it |
+| ❓ | Could not check, because GitHub refused, is offline or shows it only to an admin. That is not the same as fine |
+| 💡 | Optional, such as evidence |
+| 🙂 | Different on purpose, with the reason |
+
+It ends with exit code 1 when there is a ❌ or a ❓. **It only reads.** The owner changes the settings, or says yes first.
+
+It runs where you are signed in, not in a workflow: GitHub shows these settings only to an admin, and a workflow's token is none.
+
+**Different on purpose?** Say why in `.github/settings-exceptions.json` on the default branch, with the word in front of the colon
+and a reason of at least 10 characters:
+
+```json
+{ "renovate": "Dependabot does this here, see our decision record" }
+```
+
 ## Using it in a repository 🧩
+
+🙋 **Agents: ask the owner first**, in one short question, before you give a new repository this set-up, and before you add or change
+a ruleset. A yes for one repository is not a yes for the next.
 
 `.github/workflows/ai-review.yml`:
 
@@ -193,17 +229,24 @@ jobs:
 
 Then:
 
-1. Add a ruleset for the default branch: changes by pull request only, with the required checks `AI review`,
-   `pr-quality / pr-quality` (plain `pr-quality` in this repository) and the repository's own tests. For `AI review`, choose
-   GitHub Actions as the source, so that a status set by hand does not count.
-2. Let its `CLAUDE.md` point at the shared rules, and hold only what is different or easy to get wrong there:
+1. Add an active ruleset for the default branch:
+   - Changes by pull request only, no deletion and no force push. Nobody on the bypass list, the owner included.
+   - Required checks: `AI review`, `pr-quality / pr-quality` (plain `pr-quality` in this repository) and at least one of the
+     repository's own tests.
+   - For `AI review` and `pr-quality`, choose GitHub Actions as the source, so that a status set by hand does not count.
+2. In the settings, turn on:
+   - Secret scanning and push protection, which stops a push that holds a key.
+   - Vulnerability alerts, which GitHub calls Dependabot alerts. The security updates in [`default.json`](default.json) start from them.
+   - Automatically delete head branches, so that a branch goes when its pull request is merged.
+3. Let its `CLAUDE.md` point at the shared rules, and hold only what is different or easy to get wrong there:
 
    ```md
    **First read [how we work](https://github.com/dewijones92/semel-scriptum-ubique-valet/blob/main/working-rules.md).** To print it:
    `gh api -H 'Accept: application/vnd.github.raw' repos/dewijones92/semel-scriptum-ubique-valet/contents/working-rules.md`
    ```
-3. To ask for evidence, see below.
-4. A file over 5 MB on purpose goes in `.github/pr-quality.json`: `{"bigOnPurpose": {"path/to/file": 10}}` (in MB).
+4. To ask for evidence, see below.
+5. A file over 5 MB on purpose goes in `.github/pr-quality.json`: `{"bigOnPurpose": {"path/to/file": 10}}` (in MB).
+6. Run `review-pr --settings`. It says what was forgotten.
 
 ### Asking for evidence 📸
 
