@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { decode } from '../../lib/form.mjs';
+import { decode, policy } from '../../lib/form.mjs';
 import { run } from '../review.mjs';
 
 const REPO = 'owner/repo';
@@ -23,6 +23,11 @@ if (args[0] === 'repo') {
 const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
 const input = readFileSync(0, 'utf8');
 const path = args.find((arg) => arg.startsWith('repos/') || arg === 'graphql').split('?')[0];
+if (input.includes('HEAD:')) {
+  if (world.settings === 'slow') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);
+  console.log(JSON.stringify({ data: { repository: { file0: world.settings ? { text: world.settings } : null } } }));
+  process.exit(0);
+}
 if (args.includes('POST')) {
   const posted = JSON.parse(input);
   const id = world.reviews.length + 1;
@@ -204,6 +209,21 @@ describe('review-pr does whatever is next', () => {
     expect(await reviewPr('--dry-run')).toContain('Round 1');
     expect(reviews()).toEqual([]);
   });
+
+  it('tells beside the review that the settings could not be read, and reviews as ever', async () => {
+    save({ settings: `uses: ${policy.tool.repo}/.github/workflows/ai-review.yml@main` });
+    expect(await reviewPr()).not.toContain('settings');
+    expect(console.error.mock.calls.flat().join('\n')).toContain(`❓ ${REPO}: could not check its settings`);
+    expect(reviews()).toHaveLength(1);
+    expect(reviews()[0].body).not.toContain('settings');
+  });
+
+  it('does not wait for settings that take too long', async () => {
+    save({ settings: 'slow' });
+    expect(await reviewPr()).toContain('1 claim not judged');
+    expect(console.error.mock.calls.flat().join('\n')).toContain('could not check its settings in time');
+    expect(reviews()).toHaveLength(1);
+  }, 20_000);
 
   it('names the version of the tool in the form, and reviews again when that one was old', async () => {
     await reviewPr();

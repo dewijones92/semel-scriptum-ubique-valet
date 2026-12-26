@@ -21,6 +21,17 @@
     "maxArtifacts": 20,
     "keepDays": 14
   },
+  "repository": {
+    "deleteBranchOnMerge": true,
+    "vulnerabilityAlerts": true,
+    "security": { "secret-scanning": "secret_scanning", "push-protection": "secret_scanning_push_protection" },
+    "rules": { "pull-requests-only": "pull_request", "no-deletion": "deletion", "no-force-push": "non_fast_forward" },
+    "checks": { "ai-review": "AI review", "pr-quality": "pr-quality / pr-quality" },
+    "checksInThisRepository": { "pr-quality": "pr-quality" },
+    "checksFrom": { "name": "GitHub Actions", "id": 15368 },
+    "bypassActors": 0,
+    "exceptions": ".github/settings-exceptions.json"
+  },
   "leftOutOfTheDiff": ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "pubspec.lock", "gradle.lockfile"],
   "exemptBots": ["renovate[bot]", "dependabot[bot]"]
 }
