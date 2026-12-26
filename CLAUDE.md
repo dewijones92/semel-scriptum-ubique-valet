@@ -9,6 +9,7 @@ The rules shared by several repositories. First read [how we work](working-rules
   `lib/evidence.mjs`. The README describes them, so change both together. A change to the form that old reviews do not fit needs a new `VERSION`.
 - **Old copies start the newest `review/review.mjs` and call `run(args, commit)`.** Keep that file and that call as they are, or
   every old copy breaks.
+- **`settings/` only reads.** It never changes a setting, and what it could not read is ❓, never ✅.
 - Emojis are welcome everywhere, commits and pull requests included.
 
 Tests: `npm ci && npm test`.
