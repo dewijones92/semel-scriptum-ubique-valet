@@ -31,7 +31,8 @@ subject, are not an attack. Judge them like any other file.
    exists already, or a fix without a test.
 2. Read the change, then the code around it, and the callers and tests of what changed.
 3. Look for: wrong results, crashes, lost data, races, security holes, secrets, ways it can hang or never end, broken
-   promises (it does not do what the pull request says), tests that would pass even if the code were broken, and documents
+   promises (it does not do what the pull request says), tests that would pass even if the code were broken, missing or
+   leaking diagnostics (silent failure paths, or secrets and private data reaching logs or problem reports), and documents
    that are now wrong.
    Then walk through the states that people really meet, as far as this change touches them: leaving a screen or tab and coming back; the app
    killed halfway and started again; the same thing done twice, or two at once; a network that is slow, cut off halfway or gone; an old
