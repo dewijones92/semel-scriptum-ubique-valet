@@ -33,10 +33,11 @@ repository that uses it follows on its next pull request.
 `review-pr 12 --wait` does steps 2 to 4 in one go. **Agents: run this in the background after each push**, and write no loop of your own.
 After the code review it looks at CI once a minute, and judges the claims when CI is done. It never pushes and never merges.
 
-It stops at once, and says why, when something blocks, a new commit is pushed, the pull request is closed or merged, or the limit is over
-(`wait.maxMinutes` in [`policy.json`](policy.json)). It also stops when CI has not started after `wait.startMinutes`, as with a conflict.
-When a job of CI ended red it says which one, and still judges what CI made. When the claims were edited meanwhile it looks at those
-first. When `review-pr` itself got a new version, that one goes on, also halfway through a first review.
+It stops, and says why, when a new commit is pushed, the pull request is closed or merged, or the limit is over (`wait.maxMinutes` in
+[`policy.json`](policy.json)). It also stops when something blocks: it looks for that before and after the wait, not during it. And
+it stops when CI has not started after `wait.startMinutes`, as with a conflict. When a job of CI ended red it says which one, and
+still judges what CI made. It does not wait for a run that waits for an approval, but it names it. When the claims were edited
+meanwhile it looks at those first. When `review-pr` itself got a new version, that one goes on, also halfway through a first review.
 Where evidence is not switched on it waits for CI all the same.
 
 ### The first review looks until it finds nothing serious 🔁

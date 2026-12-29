@@ -213,6 +213,15 @@ describe('what CI is doing', () => {
   });
 });
 
+describe('a run that waits for an approval', () => {
+  it('is named, and does not count as still going', () => {
+    const pages = (runs) => ({ pages: () => runs });
+    const waiting = run(1, { status: 'waiting', conclusion: null });
+    expect(ciNow(REPO, HEAD, pages([waiting]))).toMatchObject({ started: true, running: [], waiting: [{ name: 'CI', url: 'https://example.test/runs/1' }] });
+    expect(ciNow(REPO, HEAD, pages([waiting, run(2)])).waiting).toEqual([]);
+  });
+});
+
 describe('a zip', () => {
   it('gives back one file, and nothing when it is not there', () => {
     const packed = zip([['a.txt', Buffer.from('one')], ['b.txt', Buffer.from('two')]]);

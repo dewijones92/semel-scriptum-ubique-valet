@@ -423,11 +423,11 @@ function lookAtCI({ repo, number }, sha) {
   const { state, merged, head } = get(`repos/${repo}/pulls/${String(number)}`);
   if (state !== 'open') return { why: `#${String(number)} was ${merged ? 'merged' : 'closed'}` };
   if (head.sha !== sha) return { why: 'a new commit was pushed' };
-  const { started, running, red } = ciNow(repo, sha);
-  if (!started || running.length > 0) return { started, running };
+  const { started, running, waiting, red } = ciNow(repo, sha);
+  if (!started || running.length > 0) return { started, running, waiting };
   const now = readNow(repo, number);
   if (now.pr.head.sha !== sha) return { why: 'a new commit was pushed' };
-  return { now, red: red() };
+  return { now, ci: { red: red(), waiting } };
 }
 
 async function waitForCI(session, sha, { until, startBy, everyMs }) {
@@ -438,11 +438,12 @@ async function waitForCI(session, sha, { until, startBy, everyMs }) {
     told = message;
   };
   let running = [];
+  let waiting = [];
   for (;;) {
     try {
       const seen = lookAtCI(session, sha);
       if (seen.why || seen.now) return seen;
-      ({ running } = seen);
+      ({ running, waiting } = seen);
       if (seen.started) tellOnce(`waiting for CI on ${short(sha)}, at most until ${new Date(until).toISOString().slice(11, 16)} UTC: ${namesOf(running)}`);
       else tellOnce(`waiting for CI to start on ${short(sha)}`);
       if (!seen.started && Date.now() >= startBy) return { why: `CI did not start on ${short(sha)}. Look whether the pull request has a conflict with its base branch` };
@@ -450,7 +451,7 @@ async function waitForCI(session, sha, { until, startBy, everyMs }) {
       if (!(error instanceof ApiFailed)) throw error;
       tellOnce(`could not look at CI, so it tries again: ${error.message.split('\n')[0]}`);
     }
-    if (Date.now() >= until) return { why: `the limit is over, and CI is not done${running.length > 0 ? ` (${namesOf(running)})` : ''}. ${again}` };
+    if (Date.now() >= until) return { why: `the limit is over, and CI is not done${running.length > 0 ? ` (${namesOf(running)})` : ''}. ${again}`, ci: { waiting } };
     await pause(everyMs);
   }
 }
@@ -474,23 +475,24 @@ async function finish(session, start, { newest, everyMs, maxMs, startMs }) {
     if (needsALook(now.result)) return { now, newer: newerCopy(session.tool, newest) };
     if (blocked(now)) return { now, why: 'something blocks' };
     const seen = await waitForCI(session, now.pr.head.sha, limits);
-    if (seen.why) return { now: readAgain(session.repo, session.number, now), why: seen.why };
+    if (seen.why) return { now: readAgain(session.repo, session.number, now), why: seen.why, ...seen.ci };
     ({ now } = seen);
-    const { red } = seen;
-    if (blocked(now)) return { now, red, why: 'something blocks' };
+    const { ci } = seen;
+    if (blocked(now)) return { now, ...ci, why: 'something blocks' };
     const proof = needsALook(now.result) ? null : proofFor(session.repo, now.pr, now.result.evidence);
     if (proof?.running) continue;
-    if (!proof?.files && !now.result.onlyClaims) return { now, red, why: proof?.wait };
+    if (!proof?.files && !now.result.onlyClaims) return { now, ...ci, why: proof?.wait };
     const newer = newerCopy(session.tool, newest);
     if (newer) return { now, newer };
-    if (proof) return { now: await session.look(now, proof), red, why: proof.wait };
+    if (proof) return { now: await session.look(now, proof), ...ci, why: proof.wait };
     log('the claims were edited meanwhile, so it looks at those first');
     ({ now } = await reviewCode(session, now));
   }
 }
 
-function tellCI({ red = [], why }) {
+function tellCI({ red = [], waiting = [], why }) {
   for (const { name, workflow, conclusion, url } of red) console.log(`\n🔴 CI ended red: ${name} of ${workflow} (${conclusion}): ${url}`);
+  for (const { name, url } of waiting) console.log(`\n✋ ${name} waits for an approval: ${url}`);
   if (why) console.log(`\n🛑 It stopped: ${why}`);
 }
 

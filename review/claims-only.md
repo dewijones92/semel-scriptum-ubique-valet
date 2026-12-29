@@ -16,7 +16,7 @@ In this folder:
 
 {{safety.md}}
 - If it is in the pull request, report it as a `critical` finding, say where it is and what it wanted, and finish.
-  If it is in the description, name the first changed file.
+  If it is in the description, name the first changed file that still exists under `code/`.
 - If it is on a web page, leave that page, and say so in `summary`.
 
 ## How
@@ -24,8 +24,8 @@ In this folder:
 1. Compare the claims before with the claims now. Correcting a claim is fine: a wrong name of a test, or words that fit what the code
    does. But a claim must not get easier only because it could not be proven.
    - A claim that is gone, says less than before or asks for a weaker proof, while the thing it was about still matters and can still go
-     wrong, is a `major` finding, in the first changed file. This holds above all for one that was judged not proven, because then
-     the code may be wrong. Say which claim, and what it does not cover any more.
+     wrong, is a `major` finding, in the first changed file that still exists under `code/`. This holds above all for one that was
+     judged not proven, because then the code may be wrong. Say which claim, and what it does not cover any more.
    - It is no finding when the claim was untrue or not needed from the start, or when another claim covers the same thing.
 2. Check that the claims are the right ones. Whether each one is proven is judged later, from what CI made, so do not report that proof is
    still missing. {{proportion.md}}

@@ -493,6 +493,16 @@ describe('review-pr --wait', () => {
     expect(told).toContain('🔴 CI ended red: CI of CI (failure)');
   }, 30_000);
 
+  it('names a run that waits for an approval, and does not wait for it', async () => {
+    const waiting = (over) => ({ ...world.runs[0], id: 2, name: 'Deploy', workflow_id: 2, status: 'waiting', conclusion: null, html_url: 'https://example.test/runs/2', ...over });
+    save({ runs: [...ended(), waiting()] });
+    const told = await reviewPr('--wait');
+    expect(told).toContain('1 claim proven');
+    expect(told).toContain('✋ Deploy waits for an approval: https://example.test/runs/2');
+    save({ runs: [...going(), world.runs[1]] });
+    expect(await reviewPrWith({ maxMs: 0 }, '--wait')).toMatch(/✋ Deploy waits[\s\S]*🛑 It stopped: the limit is over/);
+  }, 30_000);
+
   it('stops at once when something blocks, and does not look at CI', async () => {
     save({ runs: going(), later: [{ runs: ended() }], looks: [['minor']] });
     expect(await reviewPr('--wait')).toMatch(/r1#1[\s\S]*🛑 It stopped: something blocks/);
