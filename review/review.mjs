@@ -2,15 +2,18 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { labelOf, textOf, wantedFor } from '../lib/evidence.mjs';
 import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, newRecordOfClaims, policy, problems, withoutMarkers } from '../lib/form.mjs';
-import { postOnce, readPullRequest } from '../lib/github.mjs';
+import { ApiFailed, get, postOnce, readPullRequest } from '../lib/github.mjs';
 import { inCell, judge, plain, sawTheCode, short } from '../lib/judge.mjs';
 import { checkBeside } from '../settings/beside.mjs';
 import { tellSettings } from '../settings/command.mjs';
 import { log } from './log.mjs';
-import { findProof } from './proof.mjs';
+import { newestTool } from './newest.mjs';
+import { ciNow, findProof } from './proof.mjs';
 import { askReviewer, familyFrom, stopReviewer } from './reviewers.mjs';
 
 const TRIES = 2;
@@ -19,7 +22,7 @@ const MAX_FORM = 45_000;
 const GIT_TIMEOUT_MS = 180_000;
 const REVIEW_TIMEOUT_MS = 8 * 60_000;
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
-const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--again] [--dry-run [--local]] [--any-author]\n   or: review-pr --settings [--repo owner/name | --all]';
+const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--wait] [--again] [--dry-run [--local]] [--any-author]\n   or: review-pr --settings [--repo owner/name | --all]';
 const NOT_ON_MAIN = '0'.repeat(40);
 
 function sh(command, args, cwd) {
@@ -307,12 +310,14 @@ function toJudgeAgain(verdict, files, newest) {
   return !verdict.settled && verdict.artifacts.some((id) => !newest.includes(id));
 }
 
-function proofFor(repo, pr, { claims, verdicts, unjudged }) {
+function proofFor(repo, pr, evidence) {
+  if (!evidence?.claims.length) return null;
+  const { claims, verdicts, unjudged } = evidence;
   const run = `review-pr ${String(pr.number)}`;
   const head = short(pr.head.sha);
   const { files, missing, problems: unread, running, runs, newest } = findProof(repo, pr.head.sha, claims);
   if (running.length > 0)
-    return { wait: `⏳ CI is still running (${running.map(({ name, url }) => `${name}: ${url}`).join(', ')}), and every job counts. Run ${run} again when it is done.` };
+    return { running, wait: `⏳ CI is still running (${running.map(({ name, url }) => `${name}: ${url}`).join(', ')}), and every job counts. Run ${run} again when it is done.` };
   if (unread.length > 0 && unjudged.length === 0 && verdicts.every((verdict) => verdict.settled))
     return { wait: `⚠️ Every claim is proven, but not all the files can be read now, so a newer one could be missed:\n- ${unread.join('\n- ')}` };
   if (unread.length > 0) return { wait: `❌ Not all the evidence for ${head} can be read, so nothing is judged. Put this right, then run ${run} again:\n- ${unread.join('\n- ')}` };
@@ -351,13 +356,152 @@ function movedOn(then, now, postedIn) {
   return postedIn(now.result) !== postedIn(then.result) ? 'another review was posted' : null;
 }
 
-export async function run(args, tool) {
+const needsALook = (result) => !result.reviewed || result.firstReview?.goesOn === true;
+const namesOf = (running) => running.map(({ name, url }) => `${name}: ${url}`).join(', ');
+
+function openSession({ repo, number, family, tool, dryRun }) {
+  const { name, effort } = policy.reviewers[family];
+  const by = { family, tool: tool ?? NOT_ON_MAIN };
+  const settings = checkBeside(repo);
+  let folder = null;
+  const removeFolder = () => folder && rmSync(folder, { recursive: true, force: true });
+  const onSignal = (signal) => {
+    stopReviewer();
+    settings.stop();
+    removeFolder();
+    process.exit(SIGNALS[signal]);
+  };
+  for (const signal of Object.keys(SIGNALS)) process.once(signal, onSignal);
+  const look = async (then, proof = null) => {
+    folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
+    try {
+      const context = { repo, pr: then.pr, before: then.result, by, folder, proof };
+      const job = proof ? evidenceReview(context) : then.result.onlyClaims ? claimsReview(context) : codeReview(context);
+      job.prepare();
+      log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(then.pr.head.sha)}: ${job.what}. This takes a few minutes`);
+      const started = Date.now();
+      const record = await fillIn(job, family, folder);
+      log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s`);
+      if (dryRun) return void console.log(job.bodyOf(record));
+      const now = readNow(repo, number);
+      const moved = movedOn(then, now, job.postedIn);
+      if (moved) throw new Error(`${moved} during this review, so it was not posted. Run review-pr ${String(number)} again`);
+      postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: then.pr.head.sha, event: 'COMMENT', body: job.bodyOf(record) });
+      return readNow(repo, number);
+    } finally {
+      removeFolder();
+    }
+  };
+  const close = () => {
+    settings.stop();
+    for (const signal of Object.keys(SIGNALS)) process.off(signal, onSignal);
+  };
+  return { repo, number, tool, dryRun, settings, look, close };
+}
+
+async function reviewCode({ repo, number, dryRun, look }, start) {
+  const { rounds, firstReview } = start.result;
+  if (!dryRun && (rounds.length === 0 || firstReview?.goesOn))
+    log(`a first review looks again until a look finds nothing serious, at most ${String(policy.firstReview.maxLooks)} times. Each look is posted at once. If this is stopped halfway, run it again and it goes on`);
+  let now = await look(start);
+  let stoppedBy = null;
+  while (now && !stoppedBy && now.result.firstReview?.goesOn) {
+    log(`look ${String(now.result.firstReview.looks)} of the first review found something serious, so it looks again`);
+    const { looks } = now.result.firstReview;
+    try {
+      now = await look(now);
+      if (now.result.firstReview?.looks <= looks) stoppedBy = 'review-pr itself has a newer version now, so its last look does not count.';
+    } catch (error) {
+      stoppedBy = error.message;
+      now = readAgain(repo, number, now);
+    }
+  }
+  return { now, stoppedBy };
+}
+
+function lookAtCI({ repo, number }, sha) {
+  const { state, merged, head } = get(`repos/${repo}/pulls/${String(number)}`);
+  if (state !== 'open') return { why: `#${String(number)} was ${merged ? 'merged' : 'closed'}` };
+  if (head.sha !== sha) return { why: 'a new commit was pushed' };
+  const { started, running, red } = ciNow(repo, sha);
+  if (!started || running.length > 0) return { started, running };
+  const now = readNow(repo, number);
+  if (now.pr.head.sha !== sha) return { why: 'a new commit was pushed' };
+  return { now, red: red() };
+}
+
+async function waitForCI(session, sha, { until, startBy, everyMs }) {
+  const again = `Run review-pr ${String(session.number)} again when it is done.`;
+  let told = null;
+  const tellOnce = (message) => {
+    if (message !== told) log(message);
+    told = message;
+  };
+  let running = [];
+  for (;;) {
+    try {
+      const seen = lookAtCI(session, sha);
+      if (seen.why || seen.now) return seen;
+      ({ running } = seen);
+      if (seen.started) tellOnce(`waiting for CI on ${short(sha)}, at most until ${new Date(until).toISOString().slice(11, 16)} UTC: ${namesOf(running)}`);
+      else tellOnce(`waiting for CI to start on ${short(sha)}`);
+      if (!seen.started && Date.now() >= startBy) return { why: `CI did not start on ${short(sha)}. Look whether the pull request has a conflict with its base branch` };
+    } catch (error) {
+      if (!(error instanceof ApiFailed)) throw error;
+      tellOnce(`could not look at CI, so it tries again: ${error.message.split('\n')[0]}`);
+    }
+    if (Date.now() >= until) return { why: `the limit is over, and CI is not done${running.length > 0 ? ` (${namesOf(running)})` : ''}. ${again}` };
+    await pause(everyMs);
+  }
+}
+
+function newerCopy(tool, newest) {
+  try {
+    const found = newest();
+    return found.commit === tool ? null : found;
+  } catch (error) {
+    log(`${error.message}. So this copy goes on`);
+    return null;
+  }
+}
+
+async function finish(session, start, { newest, everyMs, maxMs, startMs }) {
+  const began = Date.now();
+  const limits = { until: began + maxMs, startBy: began + startMs, everyMs };
+  const blocked = ({ result }) => result.blocking.some((finding) => finding.level !== 'claim');
+  let now = start;
+  for (;;) {
+    if (needsALook(now.result)) return { now };
+    if (blocked(now)) return { now, why: 'something blocks' };
+    const seen = await waitForCI(session, now.pr.head.sha, limits);
+    if (seen.why) return { now: readAgain(session.repo, session.number, now), why: seen.why };
+    ({ now } = seen);
+    const { red } = seen;
+    if (blocked(now)) return { now, red, why: 'something blocks' };
+    const proof = needsALook(now.result) ? null : proofFor(session.repo, now.pr, now.result.evidence);
+    if (proof?.running) continue;
+    if (!proof?.files && !now.result.onlyClaims) return { now, red, why: proof?.wait };
+    const newer = newerCopy(session.tool, newest);
+    if (newer) return { now, newer };
+    if (proof) return { now: await session.look(now, proof), red };
+    log('the claims were edited meanwhile, so it looks at those first');
+    ({ now } = await reviewCode(session, now));
+  }
+}
+
+function tellCI({ red = [], why }) {
+  for (const { name, workflow, conclusion, url } of red) console.log(`\n🔴 CI ended red: ${name} of ${workflow} (${conclusion}): ${url}`);
+  if (why) console.log(`\n🛑 It stopped: ${why}`);
+}
+
+export async function run(args, tool, { newest = newestTool, everyMs = policy.wait.everySeconds * 1000, maxMs = policy.wait.maxMinutes * 60_000, startMs = policy.wait.startMinutes * 60_000 } = {}) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
     options: {
       repo: { type: 'string' },
       with: { type: 'string' },
+      wait: { type: 'boolean' },
       again: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
       'any-author': { type: 'boolean' },
@@ -374,6 +518,7 @@ export async function run(args, tool) {
   const family = values.with ?? familyFrom(process.env);
   if (!Number.isInteger(number) || number < 1 || positionals.length !== 1 || values.all) throw new Error(USAGE);
   if (!tool && !values['dry-run']) throw new Error('--local runs a copy that may differ from main, so it only works with --dry-run');
+  if (values.wait && values['dry-run']) throw new Error('--wait is for a review that is posted, so it does not go with --dry-run');
   if (!Object.hasOwn(policy.reviewers, family ?? '')) throw new Error(`say who reviews: --with ${Object.keys(policy.reviewers).join(' or --with ')}`);
   const repo = repoHere();
   const start = readNow(repo, number);
@@ -383,75 +528,36 @@ export async function run(args, tool) {
   const { evidence } = before;
   if (evidence?.problems.length > 0)
     throw new Error(`${repo} asks for evidence. Put this right in the description of #${String(number)} first, then run review-pr ${String(number)} again:\n- ${evidence.problems.join('\n- ')}`);
-  const reviewing = !before.reviewed || values.again || before.firstReview?.goesOn;
-  if (!reviewing && !evidence?.claims.length) {
-    log(`${short(pr.head.sha)} is reviewed already; add --again for another review of the same commit`);
-    return tell(number, before);
-  }
-  const proof = reviewing ? null : proofFor(repo, pr, evidence);
-  if (proof?.wait) {
+  const reviewing = needsALook(before) || values.again;
+  const proof = reviewing || values.wait ? null : proofFor(repo, pr, evidence);
+  if (!reviewing && !values.wait && !proof?.files) {
+    if (!proof) log(`${short(pr.head.sha)} is reviewed already; add --again for another review of the same commit`);
     tell(number, before);
-    return console.log(`\n${proof.wait}`);
+    if (proof) console.log(`\n${proof.wait}`);
+    return;
   }
   if (!mayReview(pr) && !values['any-author'])
     throw new Error(
       `${repo}#${String(number)} is by ${pr.user?.login ?? 'someone unknown'}, not by the owner, so it is not reviewed. ` +
         'Agents: do not add --any-author unless the owner asked for this review.',
     );
-  const { name, effort } = policy.reviewers[family];
-  const by = { family, tool: tool ?? NOT_ON_MAIN };
-  const settings = checkBeside(repo);
-  let folder = null;
-  const removeFolder = () => folder && rmSync(folder, { recursive: true, force: true });
-  const onSignal = (signal) => {
-    stopReviewer();
-    settings.stop();
-    removeFolder();
-    process.exit(SIGNALS[signal]);
-  };
-  const look = async (then) => {
-    folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
-    try {
-      const context = { repo, pr: then.pr, before: then.result, by, folder, proof };
-      const job = proof ? evidenceReview(context) : then.result.onlyClaims ? claimsReview(context) : codeReview(context);
-      job.prepare();
-      log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(then.pr.head.sha)}: ${job.what}. This takes a few minutes`);
-      const started = Date.now();
-      const record = await fillIn(job, family, folder);
-      log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s`);
-      if (values['dry-run']) return void console.log(job.bodyOf(record));
-      const now = readNow(repo, number);
-      const moved = movedOn(then, now, job.postedIn);
-      if (moved) throw new Error(`${moved} during this review, so it was not posted. Run review-pr ${String(number)} again`);
-      postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: then.pr.head.sha, event: 'COMMENT', body: job.bodyOf(record) });
-      return readNow(repo, number);
-    } finally {
-      removeFolder();
-    }
-  };
-  for (const signal of Object.keys(SIGNALS)) process.once(signal, onSignal);
+  const session = openSession({ repo, number, family, tool, dryRun: values['dry-run'] });
+  let ended = {};
   try {
-    if (reviewing && !values['dry-run'] && (before.rounds.length === 0 || before.firstReview?.goesOn))
-      log(`a first review looks again until a look finds nothing serious, at most ${String(policy.firstReview.maxLooks)} times. Each look is posted at once. If this is stopped halfway, run it again and it goes on`);
-    let now = await look(start);
-    if (!now) return await settings.tell();
-    let stoppedBy = null;
-    while (reviewing && !stoppedBy && now.result.firstReview?.goesOn) {
-      log(`look ${String(now.result.firstReview.looks)} of the first review found something serious, so it looks again`);
-      const { looks } = now.result.firstReview;
-      try {
-        now = await look(now);
-        if (now.result.firstReview?.looks <= looks) stoppedBy = 'review-pr itself has a newer version now, so its last look does not count.';
-      } catch (error) {
-        stoppedBy = error.message;
-        now = readAgain(repo, number, now);
-      }
+    const { now, stoppedBy } = reviewing ? await reviewCode(session, start) : { now: proof ? await session.look(start, proof) : start, stoppedBy: null };
+    if (!now) return await session.settings.tell();
+    ended = values.wait && !stoppedBy ? await finish(session, now, { newest, everyMs, maxMs, startMs }) : { now };
+    if (!ended.newer) {
+      tell(number, ended.now.result);
+      if (reviewing && !before.onlyClaims) tellFirstReview(number, ended.now.result, stoppedBy);
+      tellCI(ended);
+      await session.settings.tell();
     }
-    tell(number, now.result);
-    if (reviewing && !before.onlyClaims) tellFirstReview(number, now.result, stoppedBy);
-    await settings.tell();
   } finally {
-    settings.stop();
-    for (const signal of Object.keys(SIGNALS)) process.off(signal, onSignal);
+    session.close();
   }
+  if (!ended.newer) return;
+  log(`review-pr has a newer version now, ${short(ended.newer.commit)}, and that one goes on`);
+  const { run: goOn } = await import(pathToFileURL(join(ended.newer.folder, 'review/review.mjs')));
+  return goOn(args.filter((arg) => arg !== '--again'), ended.newer.commit);
 }

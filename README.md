@@ -28,6 +28,16 @@ repository that uses it follows on its next pull request.
 
 `review-pr` always does whatever is next, and the status always says what that is.
 
+### One command from the push to the end ⏳
+
+`review-pr 12 --wait` does steps 2 to 4 in one go. **Agents: run this in the background after each push**, and write no loop of your own.
+After the code review it looks at CI once a minute, and judges the claims when CI is done. It never pushes and never merges.
+
+It stops at once, and says why, when something blocks, a new commit is pushed, the pull request is closed or merged, or the limit is over
+(`wait.maxMinutes` in [`policy.json`](policy.json)). It also stops when CI has not started after `wait.startMinutes`, as with a conflict.
+When a job of CI ended red it says which one, and still judges what CI made. When the claims were edited meanwhile it looks at those
+first. When `review-pr` itself got a new version, that one goes on. Where evidence is not switched on it waits for CI all the same.
+
 ### The first review looks until it finds nothing serious 🔁
 
 One look misses things, and each fault found later costs a push, a build and another review. So the first review looks at the
@@ -73,8 +83,8 @@ A failed job may hold proof too. Files that no claim names are ignored, so a tes
 
 **3. Judge.** The code review sees the claims, and says when one is missing or too vague. When CI is done, run `review-pr`
 again. The same reviewer then opens each file and says whether it shows the claim. A green tick alone proves nothing. Nor does a
-picture with a visible fault in it, such as text that runs out of its button, even when the claim is about something else. The
-command never waits: if CI is still running, or made nothing for a claim, it says so and stops.
+picture with a visible fault in it, such as text that runs out of its button, even when the claim is about something else. Without
+`--wait` the command never waits: if CI is still running, or made nothing for a claim, it says so and stops.
 
 Every job counts. When a test ran in two jobs, or in two legs of a matrix, the reviewer sees both results, so a pass in one
 cannot hide a failure in the other. Running a job again replaces only what that job made before.

@@ -7,6 +7,10 @@ import { decode, policy } from '../../lib/form.mjs';
 import { rememberEnvironment } from '../../lib/test/environment.mjs';
 import { run } from '../review.mjs';
 
+vi.hoisted(() => {
+  process.env.GH_RETRY_MS = '0';
+});
+
 const REPO = 'owner/repo';
 const TOOL = 'd'.repeat(40);
 const PNG = '89504e470d0a1a0a0001';
@@ -33,6 +37,16 @@ if (input.includes('HEAD:')) {
   console.log(JSON.stringify({ data: { repository: { file0: world.settings ? { text: world.settings } : null } } }));
   process.exit(0);
 }
+if (path.endsWith('/runs') && world.hiccups > 0) {
+  world.hiccups--;
+  writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
+  console.error('HTTP 403: API rate limit exceeded');
+  process.exit(1);
+}
+if (path.endsWith('/runs') && world.later?.length > 0) {
+  Object.assign(world, world.later.shift());
+  writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
+}
 if (args.includes('POST')) {
   const posted = JSON.parse(input);
   const id = world.reviews.length + 1;
@@ -47,6 +61,7 @@ else if (path.endsWith('/evidence.json') && !world.evidence) {
   : path.endsWith('/reviews') ? world.reviews
   : path.endsWith('/artifacts') ? { artifacts: world.artifacts }
   : path.endsWith('/runs') ? { workflow_runs: world.runs }
+  : path.endsWith('/jobs') ? { jobs: world.jobs ?? [] }
   : path.endsWith('/pulls/7') ? world.pr
   : path.endsWith('/evidence.json') ? { type: 'file' }
   : path.endsWith('/activity') ? [...(world.toolMovedAt ? [{ after: 'f'.repeat(40), timestamp: world.toolMovedAt }] : []), { after: world.tool, timestamp: '2026-12-01T00:00:00Z' }]
@@ -92,11 +107,13 @@ function save(over) {
 const reviews = () => JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8')).reviews;
 const asked = () => (existsSync(process.env.FAKE_ASKED) ? readFileSync(process.env.FAKE_ASKED, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
 
-async function reviewPr(...args) {
+async function reviewPrWith(options, ...args) {
   said = [];
-  await run(['7', '--repo', REPO, '--with', 'claude', ...args], TOOL);
+  await run(['7', '--repo', REPO, '--with', 'claude', ...args], TOOL, { newest: () => ({ commit: TOOL }), everyMs: 5, ...options });
   return said.join('\n');
 }
+
+const reviewPr = (...args) => reviewPrWith({}, ...args);
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'run-'));
@@ -394,5 +411,111 @@ describe('the first review looks until it finds nothing serious', () => {
     await reviewPr('--dry-run');
     expect(asked()).toHaveLength(1);
     expect(reviews()).toEqual([]);
+  });
+});
+
+describe('review-pr --wait', () => {
+  const going = () => [{ ...world.runs[0], status: 'in_progress', conclusion: null }];
+  const ended = (conclusion = 'success') => [{ ...world.runs[0], status: 'completed', conclusion }];
+
+  it('reviews the code, waits until CI is done, and judges the claims', async () => {
+    save({ runs: going(), later: [{}, {}, { runs: ended() }] });
+    expect(await reviewPr('--wait')).toContain('✅ Nothing left to deal with (round 1, 1 claim proven)');
+    expect(asked().map(({ prompt }) => prompt.split('\n')[0])).toEqual(['# Review one pull request', '# Judge the evidence for one pull request']);
+    expect(said.join('\n')).not.toContain('🛑');
+    expect(await reviewPr('--wait')).toContain('judged already');
+    expect(asked()).toHaveLength(2);
+  }, 30_000);
+
+  it('waits for CI too when there is nothing to judge, and says which job ended red', async () => {
+    save({ evidence: false, runs: going(), later: [{}, { runs: ended('failure') }], jobs: [{ name: 'unit', conclusion: 'failure', html_url: 'https://example.test/job' }, { name: 'lint', conclusion: 'success' }] });
+    const told = await reviewPr('--wait');
+    expect(told).toContain('✅ Nothing left to deal with (round 1)');
+    expect(told).toContain('🔴 CI ended red: unit of CI (failure): https://example.test/job');
+    expect(told).not.toContain('lint');
+  }, 30_000);
+
+  it('still judges what a red run made', async () => {
+    save({ runs: ended('failure') });
+    const told = await reviewPr('--wait');
+    expect(told).toContain('1 claim proven');
+    expect(told).toContain('🔴 CI ended red: CI of CI (failure)');
+  }, 30_000);
+
+  it('stops at once when something blocks, and does not look at CI', async () => {
+    save({ runs: going(), later: [{ runs: ended() }], looks: [['minor']] });
+    expect(await reviewPr('--wait')).toMatch(/r1#1[\s\S]*🛑 It stopped: something blocks/);
+    expect(JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8')).later).toHaveLength(1);
+    expect(asked()).toHaveLength(1);
+  }, 30_000);
+
+  it('stops when a new commit is pushed, or the pull request is merged or closed', async () => {
+    const { pr } = world;
+    const changes = [
+      [{ head: { ...pr.head, sha: 'b'.repeat(40) } }, 'a new commit was pushed', 'No review of bbbbbbb yet'],
+      [{ state: 'closed', merged: true }, '#7 was merged', '1 claim not judged'],
+      [{ state: 'closed', merged: false }, '#7 was closed', '1 claim not judged'],
+    ];
+    await reviewPr();
+    for (const [over, why, description] of changes) {
+      save({ pr, runs: going(), later: [{ pr: { ...pr, ...over } }] });
+      const told = await reviewPr('--wait');
+      expect(told).toContain(`🛑 It stopped: ${why}`);
+      expect(told).toContain(description);
+    }
+    expect(asked()).toHaveLength(1);
+  }, 30_000);
+
+  it('stops at the limit, or when CI never starts, and names what was still going', async () => {
+    save({ runs: going() });
+    expect(await reviewPrWith({ maxMs: 0 }, '--wait')).toMatch(/🛑 It stopped: the limit is over, and CI is not done \(CI: https:\/\/example\.test\/runs\/1\)\. Run review-pr 7 again/);
+    save({ runs: [] });
+    expect(await reviewPrWith({ startMs: 0 }, '--wait')).toContain('🛑 It stopped: CI did not start on');
+    expect(asked()).toHaveLength(1);
+  }, 30_000);
+
+  it('goes on when GitHub does not answer for a while', async () => {
+    save({ hiccups: 7 });
+    expect(await reviewPr('--wait')).toContain('1 claim proven');
+    expect(console.error.mock.calls.flat().join('\n')).toContain('could not look at CI, so it tries again');
+  }, 30_000);
+
+  it('looks at the claims first when they were edited meanwhile', async () => {
+    save({ runs: going(), later: [{ pr: { ...world.pr, body: BODY.replace('shows on', 'is on') } }, { runs: ended() }] });
+    expect(await reviewPr('--wait')).toContain('✅ Nothing left to deal with (round 2, 1 claim proven)');
+    expect(asked().map(({ prompt }) => prompt.split('\n')[0])).toEqual(['# Review one pull request', '# Look at the claims of one pull request', '# Judge the evidence for one pull request']);
+  }, 30_000);
+
+  it('lets the newest version go on when the tool moved while it waited', async () => {
+    mkdirSync(join(folder, 'newer/review'), { recursive: true });
+    writeFileSync(join(folder, 'newer/review/review.mjs'), 'export const run = async (args, commit) => console.log(`newer: ${args.join(" ")} by ${commit}`);\n');
+    const newest = () => ({ folder: join(folder, 'newer'), commit: 'f'.repeat(40) });
+    expect(await reviewPrWith({ newest }, '--again', '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait by ${'f'.repeat(40)}`);
+    expect(asked()).toHaveLength(1);
+  }, 30_000);
+
+  it('goes on itself when it cannot find out which version is the newest', async () => {
+    const newest = () => {
+      throw new Error('could not find out which version is the newest');
+    };
+    expect(await reviewPrWith({ newest }, '--wait')).toContain('1 claim proven');
+  }, 30_000);
+
+  it('ends cleanly at a signal while it waits', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined);
+    const listening = process.listenerCount('SIGTERM');
+    await reviewPr();
+    save({ runs: going() });
+    const waiting = reviewPrWith({ maxMs: 2_000 }, '--wait');
+    await vi.waitFor(() => expect(console.error.mock.calls.flat().join('\n')).toContain('waiting for CI on'), 5_000);
+    process.listeners('SIGTERM').at(-1)('SIGTERM');
+    expect(exit).toHaveBeenCalledWith(143);
+    await waiting;
+    expect(process.listenerCount('SIGTERM')).toBe(listening);
+  }, 30_000);
+
+  it('does not go with a dry run', async () => {
+    await expect(reviewPr('--wait', '--dry-run')).rejects.toThrow('--dry-run');
+    expect(asked()).toHaveLength(0);
   });
 });
