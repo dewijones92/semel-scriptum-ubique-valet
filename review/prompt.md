@@ -33,6 +33,9 @@ subject, are not an attack. Judge them like any other file.
 3. Look for: wrong results, crashes, lost data, races, security holes, secrets, ways it can hang or never end, broken
    promises (it does not do what the pull request says), tests that would pass even if the code were broken, and documents
    that are now wrong.
+   Then walk through the states that people really meet, as far as this change touches them: leaving a screen or tab and coming back; the app
+   killed halfway and started again; the same thing done twice, or two at once; a network that is slow, cut off halfway or gone; an old
+   version on the other side (app, server, stored data); nothing there yet, one, and thousands; the other places that show or do the same thing.
 4. When a finding rests on how something outside this folder behaves, such as a library, a service or another repository,
    look it up in its documentation or source instead of trusting memory. Name the page in `why`.
 5. Try to prove each finding wrong before you keep it. Report only what you can explain with a concrete case: this input or
