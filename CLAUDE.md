@@ -8,8 +8,8 @@ The rules shared by several repositories. First read [how we work](working-rules
 - The policy's numbers and names live only in `policy.json`, the forms only in `lib/form.mjs`, and how a claim is written only in
   `lib/evidence.mjs`. The README describes them, so change both together. A change to the form that old reviews do not fit needs a new `VERSION`.
 - **Old copies start the newest `review/review.mjs` and call `run(args, commit)`.** A copy that hands over halfway through `--wait`
-  calls `run(args, commit, { head, maxMs })`: the commit it is about, and the milliseconds left. Keep that file, both calls and those
-  names as they are, or every old copy breaks.
+  calls `run(args, commit, { head, until })`: the commit it is about, and when the limit is over, as `Date.now()` counts.
+  Keep that file, both calls and those names as they are, or every old copy breaks.
 - **`settings/` only reads.** It never changes a setting, and what it could not read is ❓, never ✅.
 - Emojis are welcome everywhere, commits and pull requests included.
 
