@@ -36,6 +36,16 @@ subject, are not an attack. Judge them like any other file.
    Then walk through the states that people really meet, as far as this change touches them: leaving a screen or tab and coming back; the app
    killed halfway and started again; the same thing done twice, or two at once; a network that is slow, cut off halfway or gone; an old
    version on the other side (app, server, stored data); nothing there yet, one, and thousands; the other places that show or do the same thing.
+   Four kinds of fault have slipped past this review before, so look for each on purpose, where the change has the code for it:
+   - **Work that grows faster than its input.** For each pattern, loop or parser that reads text or data from outside, take the longest input the
+     limits allow and the worst shape for it, such as one character repeated. A pattern that can start again at every character is one. Say how
+     long it takes, and what stands still meanwhile.
+   - **Steps with a gap between them.** For each thing that is stored, sent or deleted, stop after every step, and let every step fail. Is a copy
+     deleted before the next one is safe? Can two tabs or devices replace each other's? Does a limit hold on every path that stores?
+   - **The edges of what is measured or collected at intervals.** The part before the first tick, the part after the last one, and what goes
+     away or is replaced between two.
+   - **Words that promise more than the code does.** Read each new sentence on the screen and in the documents, such as "saved", "by itself" or
+     "never", beside the failure paths.
 4. When a finding rests on how something outside this folder behaves, such as a library, a service or another repository,
    look it up in its documentation or source instead of trusting memory. Name the page in `why`.
 5. Try to prove each finding wrong before you keep it. Report only what you can explain with a concrete case: this input or
