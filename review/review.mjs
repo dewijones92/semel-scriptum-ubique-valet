@@ -359,7 +359,7 @@ function movedOn(then, now, postedIn) {
 const needsALook = (result) => !result.reviewed || result.firstReview?.goesOn === true;
 const namesOf = (running) => running.map(({ name, url }) => `${name}: ${url}`).join(', ');
 
-function openSession({ repo, number, family, tool, dryRun }) {
+function openSession({ repo, number, sha, family, tool, dryRun }) {
   const { name, effort } = policy.reviewers[family];
   const by = { family, tool: tool ?? NOT_ON_MAIN };
   const settings = checkBeside(repo);
@@ -396,7 +396,7 @@ function openSession({ repo, number, family, tool, dryRun }) {
     settings.stop();
     for (const signal of Object.keys(SIGNALS)) process.off(signal, onSignal);
   };
-  return { repo, number, tool, dryRun, settings, look, close };
+  return { repo, number, sha, tool, dryRun, settings, look, close };
 }
 
 async function reviewCode({ repo, number, dryRun, look }, start) {
@@ -472,7 +472,7 @@ function newerCopy(tool, newest) {
 async function finish(session, start, { newest, everyMs, maxMs, startMs }) {
   const began = Date.now();
   const limits = { until: began + maxMs, startBy: began + startMs, everyMs };
-  const goesOn = (now, newer) => ({ now, newer: newer && { ...newer, head: now.pr.head.sha, until: limits.until } });
+  const goesOn = (now, newer) => ({ now, newer: newer && { ...newer, head: session.sha, until: limits.until } });
   const blocked = ({ result }) => result.blocking.some((finding) => finding.level !== 'claim');
   let now = start;
   for (;;) {
@@ -551,7 +551,7 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
       `${repo}#${String(number)} is by ${pr.user?.login ?? 'someone unknown'}, not by the owner, so it is not reviewed. ` +
         'Agents: do not add --any-author unless the owner asked for this review.',
     );
-  const session = openSession({ repo, number, family, tool, dryRun: values['dry-run'] });
+  const session = openSession({ repo, number, sha: pr.head.sha, family, tool, dryRun: values['dry-run'] });
   let ended = {};
   try {
     const { now, stoppedBy } = reviewing ? await reviewCode(session, start) : { now: proof ? await session.look(start, proof) : start, stoppedBy: null };

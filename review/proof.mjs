@@ -70,7 +70,7 @@ export function ciNow(repo, sha, from = github) {
   const runs = runsOf(repo, sha, from).filter((run) => !isGate(run));
   const replaces = (other, one) => other.workflow_id === one.workflow_id && other.event === one.event && other.id > one.id;
   const newest = runs.filter((one) => !runs.some((other) => replaces(other, one)));
-  const mayHoldRed = newest.filter((run) => isRed(run) || isGoing(run));
+  const mayHoldRed = newest.filter((run) => isRed(run) || run.status !== 'completed');
   const waiting = newest.filter((run) => run.status === 'waiting').map((run) => ({ name: run.name, url: run.html_url }));
   const redJobs = (run) => {
     const jobs = from.pages(`repos/${repo}/actions/runs/${String(run.id)}/jobs`, 'jobs').filter(isRed);

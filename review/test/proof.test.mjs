@@ -222,6 +222,12 @@ describe('a run that waits for an approval', () => {
     expect(ciNow(REPO, HEAD, pages([waiting]))).toMatchObject({ started: true, running: [], waiting: [{ name: 'CI', url: 'https://example.test/runs/1' }] });
     expect(ciNow(REPO, HEAD, pages([waiting, run(2)])).waiting).toEqual([]);
   });
+
+  it('still tells which of its jobs ended red', () => {
+    const jobs = [{ name: 'unit', conclusion: 'failure', html_url: 'https://example.test/job' }, { name: 'deploy', conclusion: null }];
+    const pages = (path) => (path.endsWith('/jobs') ? jobs : [run(1, { status: 'waiting', conclusion: null })]);
+    expect(ciNow(REPO, HEAD, { pages }).red()).toMatchObject([{ name: 'unit' }]);
+  });
 });
 
 describe('a zip', () => {
