@@ -53,11 +53,19 @@ const { appendFileSync, existsSync, readFileSync } = require('node:fs');
 const prompt = readFileSync(0, 'utf8');
 const seen = (name) => (existsSync(name) ? readFileSync(name).toString('hex') : null);
 const claims = existsSync('claims.md') ? readFileSync('claims.md', 'utf8') : null;
-appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md') }) + '\\n');
-const { proven } = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
+appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
+const { proven, looks = [], reviews } = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
+const wanted = existsSync('request.md') ? readFileSync('request.md', 'utf8') : '';
+const found = looks[reviews.length] ?? [];
+if (found === 'fails') {
+  console.log(JSON.stringify({ is_error: true, result: 'Out of usage' }));
+  process.exit(0);
+}
+const findings = found.map((severity) => ({ severity, file: 'a.txt', line: 1, title: 'A ' + severity + ' fault', why: 'Given an empty list it divides by zero.', fix: 'Return early.' }));
+const earlier = [...wanted.matchAll(/^### (r\\d+#\\d+) /gm)].map(([, id]) => ({ id, settled: false, why: 'It is still there.' }));
 const form = prompt.startsWith('# Judge the evidence')
   ? { claims: [{ id: 'badge-shows', proven, why: 'The picture shows what it shows.' }] }
-  : { summary: 'The change is sound.', findings: [], earlier: [] };
+  : { summary: 'The change is sound.', findings, earlier };
 console.log(JSON.stringify({ is_error: false, structured_output: form }));
 `;
 
@@ -239,6 +247,55 @@ describe('review-pr does whatever is next', () => {
     await expect(run(args, null)).rejects.toThrow('--dry-run');
     expect(asked()).toHaveLength(0);
     await run([...args, '--dry-run'], null);
+    expect(asked()).toHaveLength(1);
+    expect(reviews()).toEqual([]);
+  });
+});
+
+describe('the first review looks until it finds nothing serious', () => {
+  const looksOf = (...looks) => save({ evidence: false, looks });
+
+  it('looks again after each serious finding, posts every look, and stops at one that brings only minor ones', async () => {
+    looksOf(['major'], ['critical', 'minor'], ['minor'], ['major']);
+    const told = await reviewPr();
+    expect(asked().map(({ again }) => again)).toEqual([false, true, true]);
+    expect(reviews()).toHaveLength(3);
+    expect(told).toContain('❌ To deal with: 1 high, 1 medium, 1 low (round 3)');
+    expect(told).toMatch(/r1#1[\s\S]*r2#1[\s\S]*r2#2/);
+    expect(told).not.toMatch(/r3#1|⚠️/);
+    await reviewPr();
+    expect(asked()).toHaveLength(3);
+  }, 30_000);
+
+  it('looks once when the first look brings nothing serious', async () => {
+    looksOf(['minor'], ['major']);
+    expect(await reviewPr()).toContain('1 low (round 1)');
+    expect(asked()).toHaveLength(1);
+  });
+
+  it('ends at the limit, and says that there may be more', async () => {
+    const { maxLooks } = policy.firstReview;
+    looksOf(...Array(maxLooks + 2).fill(['major']));
+    expect(await reviewPr()).toContain(`stopped after ${String(maxLooks)} looks`);
+    await reviewPr();
+    expect(reviews()).toHaveLength(maxLooks);
+  }, 30_000);
+
+  it('keeps what it found when a later look fails, and goes on from there the next time', async () => {
+    looksOf(['major'], 'fails');
+    const told = await reviewPr();
+    expect(told).toContain('r1#1');
+    expect(told).toContain('The first review is not finished');
+    expect(reviews()).toHaveLength(1);
+    looksOf(['major'], ['minor']);
+    expect(await reviewPr()).not.toContain('not finished');
+    expect(reviews()).toHaveLength(2);
+    expect(asked().at(-1).again).toBe(true);
+  }, 30_000);
+
+  it('looks once in a dry run', async () => {
+    looksOf(['major'], ['major']);
+    await reviewPr('--dry-run');
     expect(asked()).toHaveLength(1);
     expect(reviews()).toEqual([]);
   });

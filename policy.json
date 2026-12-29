@@ -7,6 +7,7 @@
   "alwaysBlock": ["high", "medium"],
   "otherLevelsBlockUntilRound": 1,
   "otherLevelsBlockBesideOnesThatAlwaysBlock": true,
+  "firstReview": { "maxLooks": 5 },
   "reviewers": {
     "claude": { "name": "Opus 5.6", "model": "claude-opus-5-6", "effort": "medium" },
     "gemini": { "name": "Neon", "model": "gemini-4-neon", "effort": "medium" }

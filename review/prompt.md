@@ -7,7 +7,8 @@ In this folder:
 
 - `request.md`: what the pull request says it does, and what earlier rounds found. Read it first.
 - `change.diff`: the whole change. Lockfiles are left out.
-- `since-last-review.diff`: what changed since the last review. It is only there from round 2 on.
+- `since-last-review.diff`: what changed since the last review. It is only there from round 2 on. When `request.md` asks for
+  another look at the same commit, it holds the whole change.
 - `claims.md`: what the author says is true now, and will prove with a file from CI. It is only there in a project that asks
   for evidence.
 - `working-rules.md`: the rules every project here shares.
