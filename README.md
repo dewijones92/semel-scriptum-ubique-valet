@@ -98,8 +98,8 @@ can change freely.
 
 **A proven claim stays proven.** Each claim keeps the newest verdict on exactly its own line: id, kind, test and words. So after
 you correct one claim, only that one is judged again. A claim is also judged again when a job that made one of its files ran again,
-because a pass can become a failure. When that job made no file for it this time, it is not proven any more. The posted table shows
-what was judged this time, and says how many were proven before.
+because a pass can become a failure. When that job made evidence again but no file for it, it is not proven any more. The posted
+table shows what was judged this time, and says how many were proven before.
 
 **When only the claims changed, only the claims are looked at.** The commit is the same and its code was reviewed, so the next round
 says whether the claims are the right ones now, and judges the open findings. It sees the claims before and after, and how each was

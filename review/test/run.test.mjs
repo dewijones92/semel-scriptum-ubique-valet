@@ -302,8 +302,30 @@ describe('review-pr does whatever is next', () => {
       expect(await reviewPr()).toContain('2 claims not proven');
       expect(asked().at(-1).claims).toMatch(/## badge-shows [\s\S]*badge-shows\.png[\s\S]*## stays-locked [\s\S]*None: its job ran again/);
       const before = asked().length;
-      expect(await reviewPr()).toContain('nothing for stays-locked');
+      expect(await reviewPr()).toContain('judged already');
       expect(asked()).toHaveLength(before);
+    }, 30_000);
+
+    it('keeps what is proven when a run was cancelled, because no newer file took its place', async () => {
+      await reviewPr();
+      await reviewPr();
+      save({ runs: [{ ...world.runs[0], conclusion: 'cancelled' }] });
+      const told = await reviewPr();
+      expect(told).toContain('2 claims proven');
+      expect(told).toContain('judged already');
+      expect(asked()).toHaveLength(2);
+    }, 30_000);
+
+    it('names the claim that has no file, also when it judges another one again', async () => {
+      await reviewPr();
+      await reviewPr();
+      save({ artifacts: again(), pr: { ...world.pr, body: `${BODY}\n- not-there (screenshot): It is there` } });
+      expect(await reviewPr('--wait')).toMatch(/1 claim not judged[\s\S]*🛑 It stopped: [^\n]*nothing for not-there/);
+      expect(asked()).toHaveLength(4);
+      expect(asked().at(-1).claims).not.toContain('not-there');
+      save({ artifacts: [...again(), { ...world.artifacts[0], id: 12, name: 'evidence-test-0-3-0a1b2c3d' }] });
+      expect(await reviewPr()).toMatch(/1 claim not judged[\s\S]*nothing for not-there/);
+      expect(asked()).toHaveLength(5);
     }, 30_000);
 
     it('judges only what the job that ran again had made, also when another job still has a file for it', async () => {

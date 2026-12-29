@@ -102,7 +102,7 @@ export function findProof(repo, sha, claims, from = github) {
   }
   return {
     files,
-    newest: artifacts.map(({ id }) => id),
+    replaced: made.filter((artifact) => !artifacts.includes(artifact)).map(({ id }) => id),
     missing: claims.filter((claim) => !files.some((file) => file.id === claim.id)),
     problems,
     runs: runs.length,

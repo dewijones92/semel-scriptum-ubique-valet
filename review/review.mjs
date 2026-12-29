@@ -303,10 +303,10 @@ function tell(number, result) {
     );
 }
 
-function toJudgeAgain(verdict, files, newest) {
+function toJudgeAgain(verdict, files, replaced) {
   const made = files.filter((file) => file.id === verdict.claim.id);
   if (made.some((file) => !verdict.artifacts.includes(file.artifact))) return true;
-  return verdict.artifacts.some((id) => !newest.includes(id));
+  return verdict.artifacts.some((id) => replaced.includes(id));
 }
 
 function proofFor(repo, pr, evidence) {
@@ -314,19 +314,19 @@ function proofFor(repo, pr, evidence) {
   const { claims, verdicts, unjudged } = evidence;
   const run = `review-pr ${String(pr.number)}`;
   const head = short(pr.head.sha);
-  const { files, missing, problems: unread, running, runs, newest } = findProof(repo, pr.head.sha, claims);
+  const { files, missing, problems: unread, running, runs, replaced } = findProof(repo, pr.head.sha, claims);
   if (running.length > 0)
     return { running, wait: `⏳ CI is still running (${running.map(({ name, url }) => `${name}: ${url}`).join(', ')}), and every job counts. Run ${run} again when it is done.` };
   if (unread.length > 0 && unjudged.length === 0 && verdicts.every((verdict) => verdict.settled))
     return { wait: `⚠️ Every claim is proven, but not all the files can be read now, so a newer one could be missed:\n- ${unread.join('\n- ')}` };
   if (unread.length > 0) return { wait: `❌ Not all the evidence for ${head} can be read, so nothing is judged. Put this right, then run ${run} again:\n- ${unread.join('\n- ')}` };
-  const again = verdicts.filter((verdict) => toJudgeAgain(verdict, files, newest)).map((verdict) => verdict.claim);
-  const complete = !missing.some((claim) => unjudged.includes(claim));
-  const next = claims.filter((claim) => again.includes(claim) || (complete && unjudged.includes(claim)));
-  if (next.length > 0) return { claims: next, files: files.filter((file) => next.some((claim) => claim.id === file.id)) };
-  if (missing.length === 0) return { wait: `The evidence for ${head} is judged already, and there is no newer file.` };
-  const none = missing.map((claim) => `${claim.id} (${wantedFor(claim)})`).join(', ');
-  return { wait: `❌ ${runs > 0 ? 'CI is done, but there is' : `CI has not run on ${head}, so there is`} nothing for ${none}. Correct the name in the claim, or add what makes it and push. Then run ${run} again.` };
+  const again = verdicts.filter((verdict) => toJudgeAgain(verdict, files, replaced)).map((verdict) => verdict.claim);
+  const nothingFor = missing.filter((claim) => unjudged.includes(claim));
+  const next = claims.filter((claim) => again.includes(claim) || (nothingFor.length === 0 && unjudged.includes(claim)));
+  const names = nothingFor.map((claim) => `${claim.id} (${wantedFor(claim)})`).join(', ');
+  const wait = names && `❌ ${runs > 0 ? 'CI is done, but there is' : `CI has not run on ${head}, so there is`} nothing for ${names}. Correct the name in the claim, or add what makes it and push. Then run ${run} again.`;
+  if (next.length > 0) return { claims: next, files: files.filter((file) => next.some((claim) => claim.id === file.id)), wait };
+  return { wait: wait || `The evidence for ${head} is judged already, and there is no newer file.` };
 }
 
 function readNow(repo, number) {
@@ -483,7 +483,7 @@ async function finish(session, start, { newest, everyMs, maxMs, startMs }) {
     if (!proof?.files && !now.result.onlyClaims) return { now, red, why: proof?.wait };
     const newer = newerCopy(session.tool, newest);
     if (newer) return { now, newer };
-    if (proof) return { now: await session.look(now, proof), red };
+    if (proof) return { now: await session.look(now, proof), red, why: proof.wait };
     log('the claims were edited meanwhile, so it looks at those first');
     ({ now } = await reviewCode(session, now));
   }
@@ -550,6 +550,7 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
     if (!ended.newer) {
       tell(number, ended.now.result);
       if (reviewing && !before.onlyClaims) tellFirstReview(number, ended.now.result, stoppedBy);
+      if (proof?.wait) console.log(`\n${proof.wait}`);
       tellCI(ended);
       await session.settings.tell();
     }
