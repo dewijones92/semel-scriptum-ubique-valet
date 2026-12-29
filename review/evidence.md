@@ -25,10 +25,11 @@ shows that the claim is untrue, it is not proven, whatever the others show. Name
 
 - **A screenshot**: look at the picture. It must be the right screen, in the state the claim describes. An error, an empty
   page, a loading screen or something cut off proves nothing.
-  Then look at the rest of the picture as the person who will use it. Text that runs out of its button or box, parts that lie over each
-  other, a label squeezed into a column of single words, or a control nobody can reach is a fault, also when the claim does not
-  mention it. Such a picture does not prove its claim. Say in `why` which part is wrong and where. Something that is only plain,
-  scrolls on below the edge, or that you would have done in another way is not a fault.
+  Then look at the rest of the picture as the person who will use it. Text that runs out of its button or box, parts that cover each
+  other so that something cannot be read or used, or a label squeezed into a column of single words is a fault, also when the
+  claim does not mention it. Such a picture does not prove its claim. Say in `why` which part is wrong and where. Not a fault: a
+  badge, menu, dialog or message that lies over the page on purpose, what scrolls on below the edge, and what you would only
+  have done in another way.
 - **A test**: each file holds the results of the tests whose name fits the one in the claim, out of all that its job ran. One that
   shows the claim must have passed, not failed or been skipped. If that same test failed in any job, the claim is not proven.
   Skipped in one job and passed in another is fine. Another test that only shares the words counts neither way. Find the
