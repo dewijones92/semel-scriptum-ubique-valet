@@ -59,22 +59,24 @@ function runsOf(repo, sha, { pages }) {
 }
 
 const isGate = (run) => run.path.startsWith(GATE);
+const isGoing = (run) => !['completed', 'waiting'].includes(run.status);
+const isRed = (one) => RED.includes(one.conclusion);
 
 function stillGoing(runs) {
-  return runs.filter((run) => !['completed', 'waiting'].includes(run.status) && !isGate(run)).map((run) => ({ name: run.name, url: run.html_url }));
+  return runs.filter((run) => isGoing(run) && !isGate(run)).map((run) => ({ name: run.name, url: run.html_url }));
 }
 
 export function ciNow(repo, sha, from = github) {
   const runs = runsOf(repo, sha, from).filter((run) => !isGate(run));
   const replaces = (other, one) => other.workflow_id === one.workflow_id && other.event === one.event && other.id > one.id;
   const newest = runs.filter((one) => !runs.some((other) => replaces(other, one)));
-  const ended = newest.filter((run) => RED.includes(run.conclusion));
+  const mayHoldRed = newest.filter((run) => isRed(run) || isGoing(run));
   const waiting = newest.filter((run) => run.status === 'waiting').map((run) => ({ name: run.name, url: run.html_url }));
   const redJobs = (run) => {
-    const jobs = from.pages(`repos/${repo}/actions/runs/${String(run.id)}/jobs`, 'jobs').filter((job) => RED.includes(job.conclusion));
-    return (jobs.length > 0 ? jobs : [run]).map(({ name, conclusion, html_url: url }) => ({ name, workflow: run.name, conclusion, url }));
+    const jobs = from.pages(`repos/${repo}/actions/runs/${String(run.id)}/jobs`, 'jobs').filter(isRed);
+    return (jobs.length > 0 ? jobs : [run].filter(isRed)).map(({ name, conclusion, html_url: url }) => ({ name, workflow: run.name, conclusion, url }));
   };
-  return { started: runs.length > 0, running: stillGoing(runs), waiting, red: () => ended.flatMap(redJobs) };
+  return { started: runs.length > 0, running: stillGoing(runs), waiting, red: () => mayHoldRed.flatMap(redJobs) };
 }
 
 export function findProof(repo, sha, claims, from = github) {

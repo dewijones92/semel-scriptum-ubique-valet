@@ -530,6 +530,10 @@ describe('review-pr --wait', () => {
   it('stops at the limit, or when CI never starts, and names what was still going', async () => {
     save({ runs: going() });
     expect(await reviewPrWith({ maxMs: 0 }, '--wait')).toMatch(/🛑 It stopped: the limit is over, and CI is not done \(CI: https:\/\/example\.test\/runs\/1\)\. Run review-pr 7 again/);
+    save({ jobs: [{ name: 'unit', conclusion: 'failure', html_url: 'https://example.test/job' }, { name: 'build', conclusion: null }] });
+    const told = await reviewPrWith({ maxMs: 0 }, '--wait');
+    expect(told).toMatch(/🔴 CI ended red: unit of CI \(failure\): https:\/\/example\.test\/job[\s\S]*🛑 It stopped: the limit is over/);
+    expect(told).not.toContain('build');
     save({ runs: [] });
     expect(await reviewPrWith({ startMs: 0 }, '--wait')).toContain('🛑 It stopped: CI did not start on');
     expect(asked()).toHaveLength(1);
@@ -549,19 +553,26 @@ describe('review-pr --wait', () => {
 
   it('lets the newest version go on when the tool moved while it waited', async () => {
     mkdirSync(join(folder, 'newer/review'), { recursive: true });
-    writeFileSync(join(folder, 'newer/review/review.mjs'), 'export const run = async (args, commit) => console.log(`newer: ${args.join(" ")} by ${commit}`);\n');
+    writeFileSync(join(folder, 'newer/review/review.mjs'), 'export const run = async (args, commit, { head, maxMs }) => console.log(`newer: ${args.join(" ")} by ${commit} for ${head}, ${maxMs > 0 && maxMs < 90_000 ? "with the time left" : maxMs}`);\n');
     const newest = () => ({ folder: join(folder, 'newer'), commit: 'f'.repeat(40) });
-    expect(await reviewPrWith({ newest }, '--again', '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait by ${'f'.repeat(40)}`);
+    expect(await reviewPrWith({ newest, maxMs: 90_000 }, '--again', '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait by ${'f'.repeat(40)} for ${world.pr.head.sha}, with the time left`);
     expect(asked()).toHaveLength(1);
   }, 30_000);
 
   it('lets the newest version go on when the tool moved during the first review', async () => {
     mkdirSync(join(folder, 'newer/review'), { recursive: true });
-    writeFileSync(join(folder, 'newer/review/review.mjs'), 'export const run = async (args, commit) => console.log(`newer: ${args.join(" ")} by ${commit}`);\n');
+    writeFileSync(join(folder, 'newer/review/review.mjs'), 'export const run = async (args, commit, { head, maxMs }) => console.log(`newer: ${args.join(" ")} by ${commit} for ${head}, ${maxMs > 0 && maxMs < 90_000 ? "with the time left" : maxMs}`);\n');
     const newest = () => ({ folder: join(folder, 'newer'), commit: 'f'.repeat(40) });
     save({ looks: Array(9).fill(['major']), toolMovedAt: new Date(Date.now() + 30 * 60_000).toISOString() });
-    expect(await reviewPrWith({ newest }, '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait by ${'f'.repeat(40)}`);
+    expect(await reviewPrWith({ newest, maxMs: 90_000 }, '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait by ${'f'.repeat(40)} for ${world.pr.head.sha}, with the time left`);
     expect(asked()).toHaveLength(2);
+  }, 30_000);
+
+  it('reviews nothing when a new commit was pushed while the newest version took over', async () => {
+    const told = await reviewPrWith({ head: 'b'.repeat(40) }, '--wait');
+    expect(told).toContain('🛑 It stopped: a new commit was pushed');
+    expect(asked()).toHaveLength(0);
+    expect(await reviewPrWith({ head: world.pr.head.sha }, '--wait')).toContain('1 claim proven');
   }, 30_000);
 
   it('goes on itself when it cannot find out which version is the newest', async () => {

@@ -209,6 +209,8 @@ describe('what CI is doing', () => {
     expect(seen([run(1, { conclusion: 'failure' })], jobs).red()).toEqual([{ name: 'unit', workflow: 'CI', conclusion: 'failure', url: 'https://example.test/job' }]);
     expect(seen([run(1, { conclusion: 'cancelled' })]).red()).toEqual([{ name: 'CI', workflow: 'CI', conclusion: 'cancelled', url: 'https://example.test/runs/1' }]);
     expect(seen([run(1, { conclusion: 'failure' }), run(2)], jobs).red()).toEqual([]);
+    expect(seen([run(1, { status: 'in_progress', conclusion: null })], jobs).red()).toMatchObject([{ name: 'unit' }]);
+    expect(seen([run(1, { status: 'in_progress', conclusion: null })]).red()).toEqual([]);
     expect(seen([run(1, { conclusion: 'failure', event: 'push' }), run(2, { event: 'pull_request' })], jobs).red()).toHaveLength(1);
   });
 });

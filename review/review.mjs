@@ -424,7 +424,7 @@ function lookAtCI({ repo, number }, sha) {
   if (state !== 'open') return { why: `#${String(number)} was ${merged ? 'merged' : 'closed'}` };
   if (head.sha !== sha) return { why: 'a new commit was pushed' };
   const { started, running, waiting, red } = ciNow(repo, sha);
-  if (!started || running.length > 0) return { started, running, waiting };
+  if (!started || running.length > 0) return { started, running, waiting, red };
   const now = readNow(repo, number);
   if (now.pr.head.sha !== sha) return { why: 'a new commit was pushed' };
   return { now, ci: { red: red(), waiting } };
@@ -438,20 +438,23 @@ async function waitForCI(session, sha, { until, startBy, everyMs }) {
     told = message;
   };
   let running = [];
-  let waiting = [];
+  let ci = {};
   for (;;) {
+    const over = Date.now() >= until;
     try {
       const seen = lookAtCI(session, sha);
       if (seen.why || seen.now) return seen;
-      ({ running, waiting } = seen);
+      ({ running } = seen);
+      ci = { waiting: seen.waiting };
       if (seen.started) tellOnce(`waiting for CI on ${short(sha)}, at most until ${new Date(until).toISOString().slice(11, 16)} UTC: ${namesOf(running)}`);
       else tellOnce(`waiting for CI to start on ${short(sha)}`);
       if (!seen.started && Date.now() >= startBy) return { why: `CI did not start on ${short(sha)}. Look whether the pull request has a conflict with its base branch` };
+      if (over) ci.red = seen.red();
     } catch (error) {
       if (!(error instanceof ApiFailed)) throw error;
       tellOnce(`could not look at CI, so it tries again: ${error.message.split('\n')[0]}`);
     }
-    if (Date.now() >= until) return { why: `the limit is over, and CI is not done${running.length > 0 ? ` (${namesOf(running)})` : ''}. ${again}`, ci: { waiting } };
+    if (over) return { why: `the limit is over, and CI is not done${running.length > 0 ? ` (${namesOf(running)})` : ''}. ${again}`, ci };
     await pause(everyMs);
   }
 }
@@ -469,10 +472,11 @@ function newerCopy(tool, newest) {
 async function finish(session, start, { newest, everyMs, maxMs, startMs }) {
   const began = Date.now();
   const limits = { until: began + maxMs, startBy: began + startMs, everyMs };
+  const goesOn = (now, newer) => ({ now, newer: newer && { ...newer, head: now.pr.head.sha, until: limits.until } });
   const blocked = ({ result }) => result.blocking.some((finding) => finding.level !== 'claim');
   let now = start;
   for (;;) {
-    if (needsALook(now.result)) return { now, newer: newerCopy(session.tool, newest) };
+    if (needsALook(now.result)) return goesOn(now, newerCopy(session.tool, newest));
     if (blocked(now)) return { now, why: 'something blocks' };
     const seen = await waitForCI(session, now.pr.head.sha, limits);
     if (seen.why) return { now: readAgain(session.repo, session.number, now), why: seen.why, ...seen.ci };
@@ -483,7 +487,7 @@ async function finish(session, start, { newest, everyMs, maxMs, startMs }) {
     if (proof?.running) continue;
     if (!proof?.files && !now.result.onlyClaims) return { now, ...ci, why: proof?.wait };
     const newer = newerCopy(session.tool, newest);
-    if (newer) return { now, newer };
+    if (newer) return goesOn(now, newer);
     if (proof) return { now: await session.look(now, proof), ...ci, why: proof.wait };
     log('the claims were edited meanwhile, so it looks at those first');
     ({ now } = await reviewCode(session, now));
@@ -496,7 +500,7 @@ function tellCI({ red = [], waiting = [], why }) {
   if (why) console.log(`\n🛑 It stopped: ${why}`);
 }
 
-export async function run(args, tool, { newest = newestTool, everyMs = policy.wait.everySeconds * 1000, maxMs = policy.wait.maxMinutes * 60_000, startMs = policy.wait.startMinutes * 60_000 } = {}) {
+export async function run(args, tool, { newest = newestTool, everyMs = policy.wait.everySeconds * 1000, maxMs = policy.wait.maxMinutes * 60_000, startMs = policy.wait.startMinutes * 60_000, head = null } = {}) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -527,6 +531,10 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
   if (values.again) start.result.onlyClaims = null;
   const { pr, result: before } = start;
   if (pr.state !== 'open' && !values['dry-run']) throw new Error(`${repo}#${String(number)} is ${pr.state}`);
+  if (head && pr.head.sha !== head) {
+    tell(number, before);
+    return tellCI({ why: 'a new commit was pushed' });
+  }
   const { evidence } = before;
   if (evidence?.problems.length > 0)
     throw new Error(`${repo} asks for evidence. Put this right in the description of #${String(number)} first, then run review-pr ${String(number)} again:\n- ${evidence.problems.join('\n- ')}`);
@@ -562,5 +570,5 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
   if (!ended.newer) return;
   log(`review-pr has a newer version now, ${short(ended.newer.commit)}, and that one goes on`);
   const { run: goOn } = await import(pathToFileURL(join(ended.newer.folder, 'review/review.mjs')));
-  return goOn(args.filter((arg) => arg !== '--again'), ended.newer.commit);
+  return goOn(args.filter((arg) => arg !== '--again'), ended.newer.commit, { head: ended.newer.head, maxMs: Math.max(0, ended.newer.until - Date.now()) });
 }
