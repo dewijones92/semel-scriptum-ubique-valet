@@ -79,6 +79,7 @@ export function findProof(repo, sha, claims, { pages, download } = github) {
   }
   return {
     files,
+    newest: artifacts.map(({ id }) => id),
     missing: claims.filter((claim) => !files.some((file) => file.id === claim.id)),
     problems,
     runs: runs.length,

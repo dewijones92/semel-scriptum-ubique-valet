@@ -75,7 +75,7 @@ if (found === 'GitHub is gone') writeFileSync(process.env.FAKE_WORLD, JSON.strin
 const findings = (Array.isArray(found) ? found : []).map((severity) => ({ severity, file: 'a.txt', line: 1, title: 'A ' + severity + ' fault', why: 'Given an empty list it divides by zero.', fix: 'Return early.' }));
 const earlier = [...wanted.matchAll(/^### (r\\d+#\\d+) /gm)].map(([, id]) => ({ id, settled: false, why: 'It is still there.' }));
 const form = prompt.startsWith('# Judge the evidence')
-  ? { claims: [{ id: 'badge-shows', proven, why: 'The picture shows what it shows.' }] }
+  ? { claims: [...claims.matchAll(/^## (\\S+) \\(/gm)].map(([, id]) => ({ id, proven: proven === true || (Array.isArray(proven) && proven.includes(id)), why: 'The picture shows what it shows.' })) }
   : { summary: 'The change is sound.', findings, earlier };
 console.log(JSON.stringify({ is_error: false, structured_output: form }));
 `;
@@ -126,7 +126,7 @@ beforeEach(() => {
     pr: { number: 7, title: 'feat: a badge', body: BODY, state: 'open', commits: 1, author_association: 'OWNER', user: { login: 'someone' }, base: { ref: 'main' }, head: { sha, repo: home } },
     runs: [{ id: 1, name: 'CI', workflow_id: 1, path: '.github/workflows/ci.yml', head_sha: sha, status: 'completed', conclusion: 'success', html_url: 'https://example.test/runs/1', repository: home, head_repository: home }],
     artifacts: [{ id: 10, name: 'evidence-test-0-1-0a1b2c3d', size_in_bytes: 100, expired: false, created_at: '2026-12-23T10:00:00Z' }],
-    zip: storedZip('badge-shows.png', Buffer.from(PNG, 'hex')).toString('base64'),
+    zip: storedZip('badge-shows.png'),
   });
   vi.spyOn(console, 'log').mockImplementation((line) => said.push(line));
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -137,19 +137,29 @@ afterEach(() => {
   restoreEnvironment();
 });
 
-function storedZip(name, content) {
-  const title = Buffer.from(name);
-  const local = Buffer.alloc(30);
-  local.writeUInt16LE(title.length, 26);
-  const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50, 0);
-  central.writeUInt32LE(content.length, 20);
-  central.writeUInt16LE(title.length, 28);
+function storedZip(...names) {
+  const content = Buffer.from(PNG, 'hex');
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const name of names) {
+    const title = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt16LE(title.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt32LE(content.length, 20);
+    central.writeUInt16LE(title.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, title, content);
+    centrals.push(central, title);
+    offset += local.length + title.length + content.length;
+  }
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(local.length + title.length + content.length, 16);
-  return Buffer.concat([local, title, content, central, title, end]);
+  end.writeUInt16LE(names.length, 10);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...centrals, end]).toString('base64');
 }
 
 describe('review-pr does whatever is next', () => {
@@ -222,6 +232,43 @@ describe('review-pr does whatever is next', () => {
     save({ artifacts: [...world.artifacts, { ...world.artifacts[0], id: 11, name: 'evidence-test-0-2-0a1b2c3d' }] });
     expect(await reviewPr()).toContain('✅');
     expect(asked()).toHaveLength(3);
+  });
+
+  describe('with two claims', () => {
+    const TWO = `${BODY}\n- stays-locked (screenshot): Swiping does nothing`;
+    const again = (job = 'test') => [...world.artifacts, { ...world.artifacts[0], id: 11, name: `evidence-${job}-0-2-0a1b2c3d` }];
+    beforeEach(() => save({ zip: storedZip('badge-shows.png', 'stays-locked.png'), pr: { ...world.pr, body: TWO } }));
+
+    it('judges only the one whose words changed, and says how many were proven before', async () => {
+      save({ proven: ['badge-shows'] });
+      await reviewPr();
+      expect(await reviewPr()).toContain('1 claim not proven');
+      save({ proven: true, pr: { ...world.pr, body: TWO.replace('Swiping', 'Swiping up') } });
+      await reviewPr();
+      expect(await reviewPr()).toContain('2 claims proven');
+      expect(asked().at(-1).claims).toMatch(/## stays-locked \(/);
+      expect(asked().at(-1).claims).not.toContain('badge-shows');
+      expect(reviews().at(-1).body).toMatch(/✅ Proven before, for this same commit, and not judged again: 1 in \[round 1\]\(https:\/\/example\.test\/2\)/);
+      expect(decode(reviews().at(-1).body, 'evidence').claims).toBe('stays-locked (screenshot): Swiping up does nothing');
+    }, 30_000);
+
+    it('judges a proven one again when its job ran again, so that a pass can become a failure', async () => {
+      await reviewPr();
+      expect(await reviewPr()).toContain('✅ Nothing left');
+      expect(await reviewPr()).toContain('judged already');
+      expect(asked()).toHaveLength(2);
+      save({ artifacts: again(), proven: ['badge-shows'] });
+      expect(await reviewPr()).toMatch(/1 claim not proven[\s\S]*claim stays-locked/);
+      expect(asked()).toHaveLength(3);
+    }, 30_000);
+  });
+
+  it('says that a newer file could be missed when every claim is proven and a file is gone', async () => {
+    await reviewPr();
+    await reviewPr();
+    save({ artifacts: [{ ...world.artifacts[0], expired: true }] });
+    expect(await reviewPr()).toMatch(/✅ Nothing left[\s\S]*⚠️ Every claim is proven, but/);
+    expect(asked()).toHaveLength(2);
   });
 
   it('posts nothing in a dry run', async () => {

@@ -119,6 +119,13 @@ describe('the judgement of the evidence', () => {
     expect(holdsForm(body)).toBe(false);
   });
 
+  it('says how many were proven before, in which round, and shows none of those', () => {
+    const before = [{ claim: { id: 'other' }, settled: true, judgedIn: 2, url: 'https://example.test/2' }, { claim: { id: 'unproven' }, settled: false, judgedIn: 2, url: 'https://example.test/2' }];
+    const body = evidenceBody(newJudgement(pr, BY, judged, 'the claims', [1, 2]), claims, files, before);
+    expect(body).toContain('not judged again: 1 in [round 2](https://example.test/2).');
+    expect(evidenceBody(newJudgement(pr, BY, judged, 'the claims', [1, 2]), claims, files, before.slice(1))).not.toContain('Proven before');
+  });
+
   it('must hold every claim exactly once', () => {
     const wrong = (...ids) => wrongClaims({ claims: ids.map((id) => verdict(id, true)) }, claims).length;
     expect(wrong('badge-shows', 'stays-locked')).toBe(0);

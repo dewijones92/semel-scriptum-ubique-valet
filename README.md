@@ -82,8 +82,12 @@ cannot hide a failure in the other. Running a job again replaces only what that 
 **4. Block.** A claim that is not proven always blocks, and no comment can settle it. Fix the code or the test and push, or run
 the CI job again: `review-pr` judges the new file. Or correct the claim.
 
-The review and the judgement count only for the commit, the base branch and the claims they saw. So write the claims before
-the first review: after a change to them, both are needed again. Other words in the description can change freely.
+The review and the judgement count only for the commit, the base branch and the claims they saw. Other words in the description
+can change freely.
+
+**A proven claim stays proven.** Each claim keeps the newest verdict on exactly its own line: id, kind, test and words. So after
+you correct one claim, only that one is judged again. A claim is also judged again when a job that made one of its files ran again,
+because a pass can become a failure. The posted table shows what was judged this time, and says how many were proven before.
 
 The files come only from runs of this repository, not of a fork, for exactly the newest commit. The limits are under
 `evidence` in [`policy.json`](policy.json). There is no video, because the reviewer cannot watch one.
