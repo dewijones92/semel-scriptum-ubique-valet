@@ -43,7 +43,8 @@ The rules for agents in all my repositories, so that no repository repeats them.
     or screenshot that exists.
   - Logic: a unit test.
   - What a person sees or does that can go wrong in the running app, such as layout, gestures, playback or sign-in: a screenshot, or
-    a test in a browser or on a device. Rather one more step in a test that exists than a new one.
+    a test in a browser or on a device. Rather one more step in a test that exists than a new one. The picture shows the part that
+    changed, scrolled into view, on the smallest screen the app supports. Look at it yourself before you ask for the review.
   - Only where a mistake is costly, such as lost data, money or security: more than one kind.
 - **Screenshots and logs hold only test data.** In a public repository anyone can see them.
 - **Leave builds, tests and linting to CI on a machine that is not meant for them**, such as the Raspberry Pi. Elsewhere, quick

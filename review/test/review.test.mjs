@@ -135,6 +135,11 @@ describe('the prompts', () => {
       expect(promptFrom(name)).not.toContain('{{');
     }
   });
+
+  it('ask for a picture of the part that changed, and to look at all of it', () => {
+    expect(promptFrom('prompt.md')).toContain('smallest screen the project supports');
+    expect(promptFrom('evidence.md')).toContain('Text that runs out of its button or box');
+  });
 });
 
 describe('the request for the next round', () => {

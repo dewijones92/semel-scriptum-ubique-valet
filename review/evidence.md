@@ -25,6 +25,10 @@ shows that the claim is untrue, it is not proven, whatever the others show. Name
 
 - **A screenshot**: look at the picture. It must be the right screen, in the state the claim describes. An error, an empty
   page, a loading screen or something cut off proves nothing.
+  Then look at the rest of the picture as the person who will use it. Text that runs out of its button or box, parts that lie over each
+  other, a label squeezed into a column of single words, or a control nobody can reach is a fault, also when the claim does not
+  mention it. Such a picture does not prove its claim. Say in `why` which part is wrong and where. Something that is only plain,
+  scrolls on below the edge, or that you would have done in another way is not a fault.
 - **A test**: each file holds the results of the tests whose name fits the one in the claim, out of all that its job ran. One that
   shows the claim must have passed, not failed or been skipped. If that same test failed in any job, the claim is not proven.
   Skipped in one job and passed in another is fine. Another test that only shares the words counts neither way. Find the
@@ -33,8 +37,9 @@ shows that the claim is untrue, it is not proven, whatever the others show. Name
   prints them.
 
 A green tick, the description and a comment in the code are not proof. When you cannot tell where a file comes from, look in
-`code/` for what makes it: a picture or a log that was written by hand proves nothing. When in doubt, it is not proven. But do not
-ask for more than the claim says, or for another kind of proof: whether the claims are the right ones was judged before.
+`code/` for what makes it: a picture or a log that was written by hand proves nothing. When in doubt, it is not proven. But, apart
+from such a visible fault, do not ask for more than the claim says, or for another kind of proof: whether the claims are the right
+ones was judged before.
 
 ## The form
 
