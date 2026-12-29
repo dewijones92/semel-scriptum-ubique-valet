@@ -4,13 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decode, policy } from '../../lib/form.mjs';
+import { rememberEnvironment } from '../../lib/test/environment.mjs';
 import { run } from '../review.mjs';
+
+vi.hoisted(() => {
+  process.env.GH_RETRY_MS = '0';
+});
 
 const REPO = 'owner/repo';
 const TOOL = 'd'.repeat(40);
 const PNG = '89504e470d0a1a0a0001';
 const BODY = '## 📸 Evidence\n\n- badge-shows (screenshot): The lock badge shows on the player';
-const before = { ...process.env };
+const restoreEnvironment = rememberEnvironment();
 
 const FAKE_GH = `#!/usr/bin/env node
 const { execFileSync } = require('node:child_process');
@@ -32,13 +37,23 @@ if (input.includes('HEAD:')) {
   console.log(JSON.stringify({ data: { repository: { file0: world.settings ? { text: world.settings } : null } } }));
   process.exit(0);
 }
+if (path.endsWith('/runs') && world.hiccups > 0) {
+  world.hiccups--;
+  writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
+  console.error('HTTP 403: API rate limit exceeded');
+  process.exit(1);
+}
+if (path.endsWith('/runs') && world.later?.length > 0) {
+  Object.assign(world, world.later.shift());
+  writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
+}
 if (args.includes('POST')) {
   const posted = JSON.parse(input);
   const id = world.reviews.length + 1;
   world.reviews.push({ id, author_association: 'OWNER', submitted_at: new Date(Date.now() + world.reviews.length * 3600000).toISOString(), html_url: 'https://example.test/' + id, commit_id: posted.commit_id, body: posted.body });
   writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
   console.log('{}');
-} else if (path.endsWith('/zip')) process.stdout.write(Buffer.from(world.zip, 'base64'));
+} else if (path.endsWith('/zip')) process.stdout.write(Buffer.from(world.zips?.[path.split('/').at(-2)] ?? world.zip, 'base64'));
 else if (path.endsWith('/evidence.json') && !world.evidence) {
   console.error('gh: Not Found (HTTP 404)');
   process.exit(1);
@@ -46,6 +61,7 @@ else if (path.endsWith('/evidence.json') && !world.evidence) {
   : path.endsWith('/reviews') ? world.reviews
   : path.endsWith('/artifacts') ? { artifacts: world.artifacts }
   : path.endsWith('/runs') ? { workflow_runs: world.runs }
+  : path.endsWith('/jobs') ? { jobs: world.jobs ?? [] }
   : path.endsWith('/pulls/7') ? world.pr
   : path.endsWith('/evidence.json') ? { type: 'file' }
   : path.endsWith('/activity') ? [...(world.toolMovedAt ? [{ after: 'f'.repeat(40), timestamp: world.toolMovedAt }] : []), { after: world.tool, timestamp: '2026-12-01T00:00:00Z' }]
@@ -57,7 +73,7 @@ const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('nod
 const prompt = readFileSync(0, 'utf8');
 const seen = (name) => (existsSync(name) ? readFileSync(name).toString('hex') : null);
 const claims = existsSync('claims.md') ? readFileSync('claims.md', 'utf8') : null;
-appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
+appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md') && readFileSync('request.md', 'utf8'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
 const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
 const { proven, looks = [], reviews } = world;
 const wanted = existsSync('request.md') ? readFileSync('request.md', 'utf8') : '';
@@ -74,7 +90,7 @@ if (found === 'GitHub is gone') writeFileSync(process.env.FAKE_WORLD, JSON.strin
 const findings = (Array.isArray(found) ? found : []).map((severity) => ({ severity, file: 'a.txt', line: 1, title: 'A ' + severity + ' fault', why: 'Given an empty list it divides by zero.', fix: 'Return early.' }));
 const earlier = [...wanted.matchAll(/^### (r\\d+#\\d+) /gm)].map(([, id]) => ({ id, settled: false, why: 'It is still there.' }));
 const form = prompt.startsWith('# Judge the evidence')
-  ? { claims: [{ id: 'badge-shows', proven, why: 'The picture shows what it shows.' }] }
+  ? { claims: [...claims.matchAll(/^## (\\S+) \\(/gm)].map(([, id]) => ({ id, proven: proven === true || (Array.isArray(proven) && proven.includes(id)), why: 'The picture shows what it shows.' })) }
   : { summary: 'The change is sound.', findings, earlier };
 console.log(JSON.stringify({ is_error: false, structured_output: form }));
 `;
@@ -91,11 +107,13 @@ function save(over) {
 const reviews = () => JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8')).reviews;
 const asked = () => (existsSync(process.env.FAKE_ASKED) ? readFileSync(process.env.FAKE_ASKED, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
 
-async function reviewPr(...args) {
+async function reviewPrWith(options, ...args) {
   said = [];
-  await run(['7', '--repo', REPO, '--with', 'claude', ...args], TOOL);
+  await run(['7', '--repo', REPO, '--with', 'claude', ...args], TOOL, { newest: () => ({ commit: TOOL }), everyMs: 5, ...options });
   return said.join('\n');
 }
+
+const reviewPr = (...args) => reviewPrWith({}, ...args);
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'run-'));
@@ -125,7 +143,7 @@ beforeEach(() => {
     pr: { number: 7, title: 'feat: a badge', body: BODY, state: 'open', commits: 1, author_association: 'OWNER', user: { login: 'someone' }, base: { ref: 'main' }, head: { sha, repo: home } },
     runs: [{ id: 1, name: 'CI', workflow_id: 1, path: '.github/workflows/ci.yml', head_sha: sha, status: 'completed', conclusion: 'success', html_url: 'https://example.test/runs/1', repository: home, head_repository: home }],
     artifacts: [{ id: 10, name: 'evidence-test-0-1-0a1b2c3d', size_in_bytes: 100, expired: false, created_at: '2026-12-23T10:00:00Z' }],
-    zip: storedZip('badge-shows.png', Buffer.from(PNG, 'hex')).toString('base64'),
+    zip: storedZip('badge-shows.png'),
   });
   vi.spyOn(console, 'log').mockImplementation((line) => said.push(line));
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -133,28 +151,38 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  process.env = { ...before };
+  restoreEnvironment();
 });
 
-function storedZip(name, content) {
-  const title = Buffer.from(name);
-  const local = Buffer.alloc(30);
-  local.writeUInt16LE(title.length, 26);
-  const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50, 0);
-  central.writeUInt32LE(content.length, 20);
-  central.writeUInt16LE(title.length, 28);
+function storedZip(...names) {
+  const content = Buffer.from(PNG, 'hex');
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const name of names) {
+    const title = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt16LE(title.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt32LE(content.length, 20);
+    central.writeUInt16LE(title.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, title, content);
+    centrals.push(central, title);
+    offset += local.length + title.length + content.length;
+  }
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(local.length + title.length + content.length, 16);
-  return Buffer.concat([local, title, content, central, title, end]);
+  end.writeUInt16LE(names.length, 10);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...centrals, end]).toString('base64');
 }
 
 describe('review-pr does whatever is next', () => {
   it('reviews the code, then judges the claims with their files, then has nothing left to do', async () => {
     expect(await reviewPr()).toContain('1 claim not judged');
-    expect(asked()).toMatchObject([{ claims: expect.stringContaining('badge-shows (screenshot)'), picture: null, request: true }]);
+    expect(asked()).toMatchObject([{ claims: expect.stringContaining('badge-shows (screenshot)'), picture: null, request: expect.stringContaining('# Round 1') }]);
     expect(await reviewPr()).toContain('✅ Nothing left to deal with (round 1, 1 claim proven)');
     expect(asked()[1]).toMatchObject({ claims: expect.stringContaining('evidence/test-0-10/badge-shows.png'), picture: PNG, request: false });
     expect(reviews().at(-1).body).toMatch(/## 📸 Evidence: [\s\S]*✅[\s\S]*\[badge-shows\.png from test-0\]\(https:\/\/example\.test\/runs\/1\)/);
@@ -221,6 +249,107 @@ describe('review-pr does whatever is next', () => {
     save({ artifacts: [...world.artifacts, { ...world.artifacts[0], id: 11, name: 'evidence-test-0-2-0a1b2c3d' }] });
     expect(await reviewPr()).toContain('✅');
     expect(asked()).toHaveLength(3);
+  });
+
+  describe('with two claims', () => {
+    const TWO = `${BODY}\n- stays-locked (screenshot): Swiping does nothing`;
+    const again = (job = 'test') => [...world.artifacts, { ...world.artifacts[0], id: 11, name: `evidence-${job}-0-2-0a1b2c3d` }];
+    beforeEach(() => save({ zip: storedZip('badge-shows.png', 'stays-locked.png'), pr: { ...world.pr, body: TWO } }));
+
+    it('judges only the one whose words changed, and says how many were proven before', async () => {
+      save({ proven: ['badge-shows'] });
+      await reviewPr();
+      expect(await reviewPr()).toContain('1 claim not proven');
+      save({ proven: true, pr: { ...world.pr, body: TWO.replace('Swiping', 'Swiping up') } });
+      await reviewPr();
+      expect(asked().at(-1).prompt).toMatch(/^# Look at the claims[\s\S]*Never ask for more than the risk deserves/);
+      expect(asked().at(-1).request).toMatch(/- stays-locked \(screenshot\): Swiping does nothing\n  - Gone, or in other words now\. It was judged NOT proven[\s\S]*## The claims now[\s\S]*Swiping up does nothing\n  - New/);
+      expect(asked().at(-1).request).not.toContain('Another look at the same commit');
+      expect(reviews().at(-1).body).toContain('Round 2: Opus 5.6 (medium) looked only at the claims of');
+      expect(await reviewPr()).toContain('2 claims proven');
+      expect(asked().at(-1).claims).toMatch(/## stays-locked \(/);
+      expect(asked().at(-1).claims).not.toContain('badge-shows');
+      expect(reviews().at(-1).body).toMatch(/✅ Proven before, for this same commit, and not judged again: 1 in \[round 1\]\(https:\/\/example\.test\/2\)/);
+      expect(decode(reviews().at(-1).body, 'evidence').claims).toBe('stays-locked (screenshot): Swiping up does nothing');
+    }, 30_000);
+
+    it('reviews the code again after a push or with --again, also when the claims changed', async () => {
+      await reviewPr();
+      save({ pr: { ...world.pr, body: BODY } });
+      await reviewPr('--again');
+      expect(asked().at(-1).prompt).toMatch(/^# Review one pull request/);
+      expect(asked().at(-1).request).not.toContain('Only the claims changed');
+      expect(decode(reviews().at(-1).body)).not.toHaveProperty('only');
+    }, 30_000);
+
+    it('judges a proven one again when its job ran again, so that a pass can become a failure', async () => {
+      await reviewPr();
+      expect(await reviewPr()).toContain('✅ Nothing left');
+      expect(await reviewPr()).toContain('judged already');
+      expect(asked()).toHaveLength(2);
+      save({ artifacts: again(), proven: ['badge-shows'] });
+      expect(await reviewPr()).toMatch(/1 claim not proven[\s\S]*claim stays-locked/);
+      expect(asked()).toHaveLength(3);
+    }, 30_000);
+
+    it('takes the proof away when its job ran again and made no file for it, and still judges the other one', async () => {
+      await reviewPr();
+      expect(await reviewPr()).toContain('2 claims proven');
+      save({ artifacts: again(), zips: { 11: storedZip('badge-shows.png') } });
+      await expect(reviewPr()).rejects.toThrow('no usable review');
+      expect(asked().at(-1).prompt).toContain('stays-locked has no file, so it is not proven');
+      save({ proven: [] });
+      expect(await reviewPr()).toContain('2 claims not proven');
+      expect(asked().at(-1).claims).toMatch(/## badge-shows [\s\S]*badge-shows\.png[\s\S]*## stays-locked [\s\S]*None: its job ran again/);
+      const before = asked().length;
+      expect(await reviewPr()).toContain('judged already');
+      expect(asked()).toHaveLength(before);
+    }, 30_000);
+
+    it('keeps what is proven when a run was cancelled, because no newer file took its place', async () => {
+      await reviewPr();
+      await reviewPr();
+      save({ runs: [{ ...world.runs[0], conclusion: 'cancelled' }] });
+      const told = await reviewPr();
+      expect(told).toContain('2 claims proven');
+      expect(told).toContain('judged already');
+      expect(asked()).toHaveLength(2);
+    }, 30_000);
+
+    it('names the claim that has no file, also when it judges another one again', async () => {
+      await reviewPr();
+      await reviewPr();
+      save({ artifacts: again(), pr: { ...world.pr, body: `${BODY}\n- not-there (screenshot): It is there` } });
+      expect(await reviewPr('--wait')).toMatch(/1 claim not judged[\s\S]*🛑 It stopped: [^\n]*nothing for not-there/);
+      expect(asked()).toHaveLength(4);
+      expect(asked().at(-1).claims).not.toContain('not-there');
+      save({ artifacts: [...again(), { ...world.artifacts[0], id: 12, name: 'evidence-test-0-3-0a1b2c3d' }] });
+      expect(await reviewPr()).toMatch(/1 claim not judged[\s\S]*nothing for not-there/);
+      expect(asked()).toHaveLength(5);
+    }, 30_000);
+
+    it('judges only what the job that ran again had made, also when another job still has a file for it', async () => {
+      const [first] = world.artifacts;
+      const device = (id, attempt) => ({ ...first, id, name: `evidence-device-0-${String(attempt)}-0a1b2c3d` });
+      save({ artifacts: [first, device(11, 1)], zips: { 11: storedZip('stays-locked.png') } });
+      await reviewPr();
+      expect(await reviewPr()).toContain('2 claims proven');
+      save({ artifacts: [first, device(11, 1), device(12, 2)], zips: { 11: storedZip('stays-locked.png'), 12: storedZip('other.png') } });
+      expect(await reviewPr()).toContain('2 claims proven');
+      expect(asked()).toHaveLength(3);
+      expect(asked().at(-1).claims).toContain('stays-locked');
+      expect(asked().at(-1).claims).not.toContain('badge-shows');
+      expect(await reviewPr()).toContain('judged already');
+      expect(asked()).toHaveLength(3);
+    }, 30_000);
+  });
+
+  it('says that a newer file could be missed when every claim is proven and a file is gone', async () => {
+    await reviewPr();
+    await reviewPr();
+    save({ artifacts: [{ ...world.artifacts[0], expired: true }] });
+    expect(await reviewPr()).toMatch(/✅ Nothing left[\s\S]*⚠️ Every claim is proven, but/);
+    expect(asked()).toHaveLength(2);
   });
 
   it('posts nothing in a dry run', async () => {
@@ -333,5 +462,130 @@ describe('the first review looks until it finds nothing serious', () => {
     await reviewPr('--dry-run');
     expect(asked()).toHaveLength(1);
     expect(reviews()).toEqual([]);
+  });
+});
+
+describe('review-pr --wait', () => {
+  const going = () => [{ ...world.runs[0], status: 'in_progress', conclusion: null }];
+  const ended = (conclusion = 'success') => [{ ...world.runs[0], status: 'completed', conclusion }];
+
+  it('reviews the code, waits until CI is done, and judges the claims', async () => {
+    save({ runs: going(), later: [{}, {}, { runs: ended() }] });
+    expect(await reviewPr('--wait')).toContain('✅ Nothing left to deal with (round 1, 1 claim proven)');
+    expect(asked().map(({ prompt }) => prompt.split('\n')[0])).toEqual(['# Review one pull request', '# Judge the evidence for one pull request']);
+    expect(said.join('\n')).not.toContain('🛑');
+    expect(await reviewPr('--wait')).toContain('judged already');
+    expect(asked()).toHaveLength(2);
+  }, 30_000);
+
+  it('waits for CI too when there is nothing to judge, and says which job ended red', async () => {
+    save({ evidence: false, runs: going(), later: [{}, { runs: ended('failure') }], jobs: [{ name: 'unit', conclusion: 'failure', html_url: 'https://example.test/job' }, { name: 'lint', conclusion: 'success' }] });
+    const told = await reviewPr('--wait');
+    expect(told).toContain('✅ Nothing left to deal with (round 1)');
+    expect(told).toContain('🔴 CI ended red: unit of CI (failure): https://example.test/job');
+    expect(told).not.toContain('lint');
+  }, 30_000);
+
+  it('still judges what a red run made', async () => {
+    save({ runs: ended('failure') });
+    const told = await reviewPr('--wait');
+    expect(told).toContain('1 claim proven');
+    expect(told).toContain('🔴 CI ended red: CI of CI (failure)');
+  }, 30_000);
+
+  it('names a run that waits for an approval, and does not wait for it', async () => {
+    const waiting = (over) => ({ ...world.runs[0], id: 2, name: 'Deploy', workflow_id: 2, status: 'waiting', conclusion: null, html_url: 'https://example.test/runs/2', ...over });
+    save({ runs: [...ended(), waiting()] });
+    const told = await reviewPr('--wait');
+    expect(told).toContain('1 claim proven');
+    expect(told).toContain('✋ Deploy waits for an approval: https://example.test/runs/2');
+    save({ runs: [...going(), world.runs[1]] });
+    expect(await reviewPrWith({ maxMs: 0 }, '--wait')).toMatch(/✋ Deploy waits[\s\S]*🛑 It stopped: the limit is over/);
+  }, 30_000);
+
+  it('stops at once when something blocks, and does not look at CI', async () => {
+    save({ runs: going(), later: [{ runs: ended() }], looks: [['minor']] });
+    expect(await reviewPr('--wait')).toMatch(/r1#1[\s\S]*🛑 It stopped: something blocks/);
+    expect(JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8')).later).toHaveLength(1);
+    expect(asked()).toHaveLength(1);
+  }, 30_000);
+
+  it('stops when a new commit is pushed, or the pull request is merged or closed', async () => {
+    const { pr } = world;
+    const changes = [
+      [{ head: { ...pr.head, sha: 'b'.repeat(40) } }, 'a new commit was pushed', 'No review of bbbbbbb yet'],
+      [{ state: 'closed', merged: true }, '#7 was merged', '1 claim not judged'],
+      [{ state: 'closed', merged: false }, '#7 was closed', '1 claim not judged'],
+    ];
+    await reviewPr();
+    for (const [over, why, description] of changes) {
+      save({ pr, runs: going(), later: [{ pr: { ...pr, ...over } }] });
+      const told = await reviewPr('--wait');
+      expect(told).toContain(`🛑 It stopped: ${why}`);
+      expect(told).toContain(description);
+    }
+    expect(asked()).toHaveLength(1);
+  }, 30_000);
+
+  it('stops at the limit, or when CI never starts, and names what was still going', async () => {
+    save({ runs: going() });
+    expect(await reviewPrWith({ maxMs: 0 }, '--wait')).toMatch(/🛑 It stopped: the limit is over, and CI is not done \(CI: https:\/\/example\.test\/runs\/1\)\. Run review-pr 7 again/);
+    save({ runs: [] });
+    expect(await reviewPrWith({ startMs: 0 }, '--wait')).toContain('🛑 It stopped: CI did not start on');
+    expect(asked()).toHaveLength(1);
+  }, 30_000);
+
+  it('goes on when GitHub does not answer for a while', async () => {
+    save({ hiccups: 7 });
+    expect(await reviewPr('--wait')).toContain('1 claim proven');
+    expect(console.error.mock.calls.flat().join('\n')).toContain('could not look at CI, so it tries again');
+  }, 30_000);
+
+  it('looks at the claims first when they were edited meanwhile', async () => {
+    save({ runs: going(), later: [{ pr: { ...world.pr, body: BODY.replace('shows on', 'is on') } }, { runs: ended() }] });
+    expect(await reviewPr('--wait')).toContain('✅ Nothing left to deal with (round 2, 1 claim proven)');
+    expect(asked().map(({ prompt }) => prompt.split('\n')[0])).toEqual(['# Review one pull request', '# Look at the claims of one pull request', '# Judge the evidence for one pull request']);
+  }, 30_000);
+
+  it('lets the newest version go on when the tool moved while it waited', async () => {
+    mkdirSync(join(folder, 'newer/review'), { recursive: true });
+    writeFileSync(join(folder, 'newer/review/review.mjs'), 'export const run = async (args, commit) => console.log(`newer: ${args.join(" ")} by ${commit}`);\n');
+    const newest = () => ({ folder: join(folder, 'newer'), commit: 'f'.repeat(40) });
+    expect(await reviewPrWith({ newest }, '--again', '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait by ${'f'.repeat(40)}`);
+    expect(asked()).toHaveLength(1);
+  }, 30_000);
+
+  it('lets the newest version go on when the tool moved during the first review', async () => {
+    mkdirSync(join(folder, 'newer/review'), { recursive: true });
+    writeFileSync(join(folder, 'newer/review/review.mjs'), 'export const run = async (args, commit) => console.log(`newer: ${args.join(" ")} by ${commit}`);\n');
+    const newest = () => ({ folder: join(folder, 'newer'), commit: 'f'.repeat(40) });
+    save({ looks: Array(9).fill(['major']), toolMovedAt: new Date(Date.now() + 30 * 60_000).toISOString() });
+    expect(await reviewPrWith({ newest }, '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait by ${'f'.repeat(40)}`);
+    expect(asked()).toHaveLength(2);
+  }, 30_000);
+
+  it('goes on itself when it cannot find out which version is the newest', async () => {
+    const newest = () => {
+      throw new Error('could not find out which version is the newest');
+    };
+    expect(await reviewPrWith({ newest }, '--wait')).toContain('1 claim proven');
+  }, 30_000);
+
+  it('ends cleanly at a signal while it waits', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined);
+    const listening = process.listenerCount('SIGTERM');
+    await reviewPr();
+    save({ runs: going() });
+    const waiting = reviewPrWith({ maxMs: 2_000 }, '--wait');
+    await vi.waitFor(() => expect(console.error.mock.calls.flat().join('\n')).toContain('waiting for CI on'), 5_000);
+    process.listeners('SIGTERM').at(-1)('SIGTERM');
+    expect(exit).toHaveBeenCalledWith(143);
+    await waiting;
+    expect(process.listenerCount('SIGTERM')).toBe(listening);
+  }, 30_000);
+
+  it('does not go with a dry run', async () => {
+    await expect(reviewPr('--wait', '--dry-run')).rejects.toThrow('--dry-run');
+    expect(asked()).toHaveLength(0);
   });
 });

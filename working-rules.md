@@ -30,7 +30,8 @@ The rules for agents in all my repositories, so that no repository repeats them.
     alone. Say what is in each release.
 - **One builds, another reviews.** Run `review-pr <number>` after you open it and after each push. Check each finding against
   the code, then fix it or say why not. The first review looks again and again until it finds nothing serious, so run it in the
-  background and wait for its end before you push. [How that works](README.md).
+  background and wait for its end before you push. With `--wait` it also waits for CI and then judges the claims, so an agent
+  needs no loop of its own. [How that works](README.md).
 - **The reviewer leaves style to CI.** Line length, unused imports, function counts, formatting and other lint or detekt
   findings are CI's job — do not raise them as review findings. The review spends its rounds on behaviour and correctness
   that a build cannot see.

@@ -1,7 +1,7 @@
 import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { policy } from '../../lib/form.mjs';
-import { fileIn, findProof } from '../proof.mjs';
+import { ciNow, fileIn, findProof } from '../proof.mjs';
 
 const REPO = 'owner/repo';
 const HEAD = 'a'.repeat(40);
@@ -191,6 +191,34 @@ describe('the proof', () => {
     const from = github(many);
     expect(findProof(REPO, HEAD, [badge], from).problems).toEqual([expect.stringContaining('25')]);
     expect(from.asked.filter((path) => path.endsWith('/zip'))).toHaveLength(policy.evidence.maxArtifacts);
+  });
+});
+
+describe('what CI is doing', () => {
+  const seen = (runs, jobs = []) => ciNow(REPO, HEAD, { pages: (path) => (path.endsWith('/jobs') ? jobs : runs) });
+
+  it('has not started while there is no run beside the gate', () => {
+    const gate = run(1, { path: '.github/workflows/ai-review.yml' });
+    expect(seen([])).toMatchObject({ started: false, running: [] });
+    expect(seen([gate])).toMatchObject({ started: false });
+    expect(seen([gate, run(2, { status: 'queued', conclusion: null })])).toMatchObject({ started: true, running: [{ name: 'CI' }] });
+  });
+
+  it('names each job that ended red, in the newest run of its workflow', () => {
+    const jobs = [{ name: 'unit', conclusion: 'failure', html_url: 'https://example.test/job' }, { name: 'lint', conclusion: 'success' }];
+    expect(seen([run(1, { conclusion: 'failure' })], jobs).red()).toEqual([{ name: 'unit', workflow: 'CI', conclusion: 'failure', url: 'https://example.test/job' }]);
+    expect(seen([run(1, { conclusion: 'cancelled' })]).red()).toEqual([{ name: 'CI', workflow: 'CI', conclusion: 'cancelled', url: 'https://example.test/runs/1' }]);
+    expect(seen([run(1, { conclusion: 'failure' }), run(2)], jobs).red()).toEqual([]);
+    expect(seen([run(1, { conclusion: 'failure', event: 'push' }), run(2, { event: 'pull_request' })], jobs).red()).toHaveLength(1);
+  });
+});
+
+describe('a run that waits for an approval', () => {
+  it('is named, and does not count as still going', () => {
+    const pages = (runs) => ({ pages: () => runs });
+    const waiting = run(1, { status: 'waiting', conclusion: null });
+    expect(ciNow(REPO, HEAD, pages([waiting]))).toMatchObject({ started: true, running: [], waiting: [{ name: 'CI', url: 'https://example.test/runs/1' }] });
+    expect(ciNow(REPO, HEAD, pages([waiting, run(2)])).waiting).toEqual([]);
   });
 });
 

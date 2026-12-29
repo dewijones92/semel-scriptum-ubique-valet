@@ -28,6 +28,18 @@ repository that uses it follows on its next pull request.
 
 `review-pr` always does whatever is next, and the status always says what that is.
 
+### One command from the push to the end ⏳
+
+`review-pr 12 --wait` does steps 2 to 4 in one go. **Agents: run this in the background after each push**, and write no loop of your own.
+After the code review it looks at CI once a minute, and judges the claims when CI is done. It never pushes and never merges.
+
+It stops, and says why, when a new commit is pushed, the pull request is closed or merged, or the limit is over (`wait.maxMinutes` in
+[`policy.json`](policy.json)). It also stops when something blocks: it looks for that before and after the wait, not during it. And
+it stops when CI has not started after `wait.startMinutes`, as with a conflict. When a job of CI ended red it says which one, and
+still judges what CI made. It does not wait for a run that waits for an approval, but it names it. When the claims were edited
+meanwhile it looks at those first. When `review-pr` itself got a new version, that one goes on, also halfway through a first review.
+Where evidence is not switched on it waits for CI all the same.
+
 ### The first review looks until it finds nothing serious 🔁
 
 One look misses things, and each fault found later costs a push, a build and another review. So the first review looks at the
@@ -73,8 +85,8 @@ A failed job may hold proof too. Files that no claim names are ignored, so a tes
 
 **3. Judge.** The code review sees the claims, and says when one is missing or too vague. When CI is done, run `review-pr`
 again. The same reviewer then opens each file and says whether it shows the claim. A green tick alone proves nothing. Nor does a
-picture with a visible fault in it, such as text that runs out of its button, even when the claim is about something else. The
-command never waits: if CI is still running, or made nothing for a claim, it says so and stops.
+picture with a visible fault in it, such as text that runs out of its button, even when the claim is about something else. Without
+`--wait` the command never waits: if CI is still running, or made nothing for a claim, it says so and stops.
 
 Every job counts. When a test ran in two jobs, or in two legs of a matrix, the reviewer sees both results, so a pass in one
 cannot hide a failure in the other. Running a job again replaces only what that job made before.
@@ -82,8 +94,18 @@ cannot hide a failure in the other. Running a job again replaces only what that 
 **4. Block.** A claim that is not proven always blocks, and no comment can settle it. Fix the code or the test and push, or run
 the CI job again: `review-pr` judges the new file. Or correct the claim.
 
-The review and the judgement count only for the commit, the base branch and the claims they saw. So write the claims before
-the first review: after a change to them, both are needed again. Other words in the description can change freely.
+The review and the judgement count only for the commit, the base branch and the claims they saw. Other words in the description
+can change freely.
+
+**A proven claim stays proven.** Each claim keeps the newest verdict on exactly its own line: id, kind, test and words. So after
+you correct one claim, only that one is judged again. A claim is also judged again when a job that made one of its files ran again,
+because a pass can become a failure. When that job made evidence again but no file for it, it is not proven any more. The posted
+table shows what was judged this time, and says how many were proven before.
+
+**When only the claims changed, only the claims are looked at.** The commit is the same and its code was reviewed, so the next round
+says whether the claims are the right ones now, and judges the open findings. It sees the claims before and after, and how each was
+judged. Taking a claim away or making it weaker because it could not be proven is a finding. A first review that is not finished
+goes on over the whole change, and `--again` always reviews the code.
 
 The files come only from runs of this repository, not of a fork, for exactly the newest commit. The limits are under
 `evidence` in [`policy.json`](policy.json). There is no video, because the reviewer cannot watch one.

@@ -11,6 +11,7 @@ const ENTRY = 0x02014b50;
 const DEFLATED = 8;
 const MAX_TESTS = 20;
 const GATE = '.github/workflows/ai-review.yml';
+const RED = ['failure', 'timed_out', 'cancelled', 'startup_failure', 'action_required'];
 
 export function fileIn(zip, wanted) {
   const end = zip.lastIndexOf(END);
@@ -51,10 +52,34 @@ function newestOfEachJob(artifacts) {
   return artifacts.filter((one) => !artifacts.some((other) => replaces(other, one)));
 }
 
-export function findProof(repo, sha, claims, { pages, download } = github) {
-  const runs = pages(`repos/${repo}/actions/runs?head_sha=${sha}`, 'workflow_runs').filter(
+function runsOf(repo, sha, { pages }) {
+  return pages(`repos/${repo}/actions/runs?head_sha=${sha}`, 'workflow_runs').filter(
     (run) => run.head_sha === sha && run.repository?.full_name === repo && run.head_repository?.full_name === repo,
   );
+}
+
+const isGate = (run) => run.path.startsWith(GATE);
+
+function stillGoing(runs) {
+  return runs.filter((run) => !['completed', 'waiting'].includes(run.status) && !isGate(run)).map((run) => ({ name: run.name, url: run.html_url }));
+}
+
+export function ciNow(repo, sha, from = github) {
+  const runs = runsOf(repo, sha, from).filter((run) => !isGate(run));
+  const replaces = (other, one) => other.workflow_id === one.workflow_id && other.event === one.event && other.id > one.id;
+  const newest = runs.filter((one) => !runs.some((other) => replaces(other, one)));
+  const ended = newest.filter((run) => RED.includes(run.conclusion));
+  const waiting = newest.filter((run) => run.status === 'waiting').map((run) => ({ name: run.name, url: run.html_url }));
+  const redJobs = (run) => {
+    const jobs = from.pages(`repos/${repo}/actions/runs/${String(run.id)}/jobs`, 'jobs').filter((job) => RED.includes(job.conclusion));
+    return (jobs.length > 0 ? jobs : [run]).map(({ name, conclusion, html_url: url }) => ({ name, workflow: run.name, conclusion, url }));
+  };
+  return { started: runs.length > 0, running: stillGoing(runs), waiting, red: () => ended.flatMap(redJobs) };
+}
+
+export function findProof(repo, sha, claims, from = github) {
+  const { pages, download } = from;
+  const runs = runsOf(repo, sha, from);
   const made = runs
     .filter((run) => run.status === 'waiting' || (run.status === 'completed' && ['success', 'failure'].includes(run.conclusion)))
     .flatMap((run) => pages(`repos/${repo}/actions/runs/${String(run.id)}/artifacts`, 'artifacts').map((artifact) => ({ ...artifact, ...partsOf(artifact.name), run })))
@@ -79,9 +104,10 @@ export function findProof(repo, sha, claims, { pages, download } = github) {
   }
   return {
     files,
+    replaced: made.filter((artifact) => !artifacts.includes(artifact)).map(({ id }) => id),
     missing: claims.filter((claim) => !files.some((file) => file.id === claim.id)),
     problems,
     runs: runs.length,
-    running: runs.filter((run) => !['completed', 'waiting'].includes(run.status) && !run.path.startsWith(GATE)).map((run) => ({ name: run.name, url: run.html_url })),
+    running: stillGoing(runs),
   };
 }
