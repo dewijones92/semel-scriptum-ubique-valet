@@ -35,6 +35,7 @@ whole change again after every look that found something critical or major, and 
 
 - At most 5 looks (`firstReview.maxLooks` in [`policy.json`](policy.json)). When even the last one found something serious, it says so.
 - Each look is posted at once, as a round of its own. If the command is stopped halfway, nothing is lost: run it again and it goes on.
+  It also stops when `review-pr` itself gets a new version meanwhile, because an old copy does not count.
 - Wait for the end before you fix and push. A push ends the first review, and later reviews look once, at what changed.
 
 ## Evidence that it works 📸
@@ -92,7 +93,7 @@ The files come only from runs of this repository, not of a fork, for exactly the
 |---|---|---|
 | critical | high | ❌ Always blocks, in every round |
 | major | medium | ❌ Always blocks, in every round |
-| minor | low | ❌ Blocks in the first review that can be read, normally round 1, and in any round that also brought high or medium. Otherwise 🙈 ignored |
+| minor | low | ❌ Blocks in the first round that can be read, normally round 1, and in any round that also brought high or medium. Otherwise 🙈 ignored, also in a later look of the first review |
 
 Each review is a round. A finding keeps the round it arrived in, so a minor one from round 1 still has to be settled in
 round 5. From round 2 on, the reviewer looks for new findings only in what changed since the last review. The extra looks of
