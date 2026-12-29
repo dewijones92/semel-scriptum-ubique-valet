@@ -89,6 +89,11 @@ can change freely.
 you correct one claim, only that one is judged again. A claim is also judged again when a job that made one of its files ran again,
 because a pass can become a failure. The posted table shows what was judged this time, and says how many were proven before.
 
+**When only the claims changed, only the claims are looked at.** The commit is the same and its code was reviewed, so the next round
+says whether the claims are the right ones now, and judges the open findings. It sees the claims before and after, and how each was
+judged. Taking a claim away or making it weaker because it could not be proven is a finding. A first review that is not finished
+goes on over the whole change, and `--again` always reviews the code.
+
 The files come only from runs of this repository, not of a fork, for exactly the newest commit. The limits are under
 `evidence` in [`policy.json`](policy.json). There is no video, because the reviewer cannot watch one.
 

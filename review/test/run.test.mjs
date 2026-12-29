@@ -58,7 +58,7 @@ const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('nod
 const prompt = readFileSync(0, 'utf8');
 const seen = (name) => (existsSync(name) ? readFileSync(name).toString('hex') : null);
 const claims = existsSync('claims.md') ? readFileSync('claims.md', 'utf8') : null;
-appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
+appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md') && readFileSync('request.md', 'utf8'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
 const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
 const { proven, looks = [], reviews } = world;
 const wanted = existsSync('request.md') ? readFileSync('request.md', 'utf8') : '';
@@ -165,7 +165,7 @@ function storedZip(...names) {
 describe('review-pr does whatever is next', () => {
   it('reviews the code, then judges the claims with their files, then has nothing left to do', async () => {
     expect(await reviewPr()).toContain('1 claim not judged');
-    expect(asked()).toMatchObject([{ claims: expect.stringContaining('badge-shows (screenshot)'), picture: null, request: true }]);
+    expect(asked()).toMatchObject([{ claims: expect.stringContaining('badge-shows (screenshot)'), picture: null, request: expect.stringContaining('# Round 1') }]);
     expect(await reviewPr()).toContain('✅ Nothing left to deal with (round 1, 1 claim proven)');
     expect(asked()[1]).toMatchObject({ claims: expect.stringContaining('evidence/test-0-10/badge-shows.png'), picture: PNG, request: false });
     expect(reviews().at(-1).body).toMatch(/## 📸 Evidence: [\s\S]*✅[\s\S]*\[badge-shows\.png from test-0\]\(https:\/\/example\.test\/runs\/1\)/);
@@ -245,11 +245,24 @@ describe('review-pr does whatever is next', () => {
       expect(await reviewPr()).toContain('1 claim not proven');
       save({ proven: true, pr: { ...world.pr, body: TWO.replace('Swiping', 'Swiping up') } });
       await reviewPr();
+      expect(asked().at(-1).prompt).toMatch(/^# Look at the claims[\s\S]*Never ask for more than the risk deserves/);
+      expect(asked().at(-1).request).toMatch(/- stays-locked \(screenshot\): Swiping does nothing\n  - Gone, or in other words now\. It was judged NOT proven[\s\S]*## The claims now[\s\S]*Swiping up does nothing\n  - New/);
+      expect(asked().at(-1).request).not.toContain('Another look at the same commit');
+      expect(reviews().at(-1).body).toContain('Round 2: Opus 5.6 (medium) looked only at the claims of');
       expect(await reviewPr()).toContain('2 claims proven');
       expect(asked().at(-1).claims).toMatch(/## stays-locked \(/);
       expect(asked().at(-1).claims).not.toContain('badge-shows');
       expect(reviews().at(-1).body).toMatch(/✅ Proven before, for this same commit, and not judged again: 1 in \[round 1\]\(https:\/\/example\.test\/2\)/);
       expect(decode(reviews().at(-1).body, 'evidence').claims).toBe('stays-locked (screenshot): Swiping up does nothing');
+    }, 30_000);
+
+    it('reviews the code again after a push or with --again, also when the claims changed', async () => {
+      await reviewPr();
+      save({ pr: { ...world.pr, body: BODY } });
+      await reviewPr('--again');
+      expect(asked().at(-1).prompt).toMatch(/^# Review one pull request/);
+      expect(asked().at(-1).request).not.toContain('Only the claims changed');
+      expect(decode(reviews().at(-1).body)).not.toHaveProperty('only');
     }, 30_000);
 
     it('judges a proven one again when its job ran again, so that a pass can become a failure', async () => {

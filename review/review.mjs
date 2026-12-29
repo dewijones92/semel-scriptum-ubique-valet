@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { parseArgs } from 'node:util';
 import { labelOf, textOf, wantedFor } from '../lib/evidence.mjs';
-import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, policy, problems, withoutMarkers } from '../lib/form.mjs';
+import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, newRecordOfClaims, policy, problems, withoutMarkers } from '../lib/form.mjs';
 import { postOnce, readPullRequest } from '../lib/github.mjs';
-import { inCell, judge, plain, reviewedAsAsked, short } from '../lib/judge.mjs';
+import { inCell, judge, plain, sawTheCode, short } from '../lib/judge.mjs';
 import { checkBeside } from '../settings/beside.mjs';
 import { tellSettings } from '../settings/command.mjs';
 import { log } from './log.mjs';
@@ -45,7 +45,23 @@ const ANOTHER_LOOK = [
     'Do not report a fault again in other words, and do not call a small one serious to have something to say. An empty list is a good end.',
 ];
 
-export function request(pr, { rounds, findings, firstReview }) {
+function changedClaims(before, evidence) {
+  const now = evidence.text.split('\n');
+  const told = ({ line, judged }) => {
+    const verdict = judged ? `${judged.proven ? 'was proven' : 'was judged NOT proven'}: ${plain(judged.why)}` : 'was not judged yet';
+    return `- ${line}\n  - ${now.includes(line) ? 'Still there.' : 'Gone, or in other words now.'} It ${verdict}`;
+  };
+  return [
+    '# Only the claims changed',
+    'The code of this commit was reviewed in an earlier round, and did not change since. So look only at the claims, and at the earlier findings below.',
+    '## The claims before',
+    before.length > 0 ? before.map(told).join('\n') : 'None.',
+    '## The claims now',
+    now.map((line) => `- ${line}${before.some((one) => one.line === line) ? '' : '\n  - New, or in other words than before.'}`).join('\n'),
+  ];
+}
+
+export function request(pr, { rounds, findings, firstReview, onlyClaims, evidence }) {
   const { open, answered } = toJudge(findings);
   const describe = (finding) =>
     [
@@ -57,7 +73,7 @@ export function request(pr, { rounds, findings, firstReview }) {
   return [
     `# Round ${String(rounds.length + 1)}: ${pr.title}`,
     pr.body ?? '',
-    ...(firstReview ? ANOTHER_LOOK : []),
+    ...(onlyClaims ? changedClaims(onlyClaims.before, evidence) : firstReview ? ANOTHER_LOOK : []),
     '# Open findings from earlier rounds: judge each one under `earlier`',
     ...(open.length > 0 ? open.map(describe) : ['None.']),
     ...(answered.length > 0 ? ['# Findings the author says are dealt with: judge these under `earlier` too', ...answered.map(describe)] : []),
@@ -83,7 +99,7 @@ function checkOut(repo, pr, folder) {
 
 export function prepare(repo, pr, result, folder) {
   const { git, save, start } = checkOut(repo, pr, folder);
-  const last = result.rounds.findLast((round) => reviewedAsAsked(round) && round.commit !== pr.head.sha && round.record.base === pr.base.ref)?.commit;
+  const last = result.rounds.findLast((round) => sawTheCode(round) && round.commit !== pr.head.sha && round.record.base === pr.base.ref)?.commit;
   if (!last && result.rounds.length > 0) save('since-last-review.diff', start);
   if (last) {
     try {
@@ -94,6 +110,15 @@ export function prepare(repo, pr, result, folder) {
       save('since-last-review.diff', start);
     }
   }
+  writeQuestion(pr, result, folder);
+}
+
+function prepareClaims(repo, pr, result, folder) {
+  checkOut(repo, pr, folder);
+  writeQuestion(pr, result, folder);
+}
+
+function writeQuestion(pr, result, folder) {
   writeFileSync(join(folder, 'request.md'), request(pr, result));
   if (result.evidence) writeFileSync(join(folder, 'claims.md'), `# What the author says and will prove\n\n${result.evidence.text}\n`);
   copyFileSync(new URL('../working-rules.md', import.meta.url), join(folder, 'working-rules.md'));
@@ -143,7 +168,7 @@ export function wrongPlaces(form, code) {
 
 export function promptFrom(name) {
   const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
-  return read(name).replace('{{safety.md}}', () => read('safety.md').trim());
+  return read(name).replace(/\{\{([\w-]+\.md)\}\}/g, (_, part) => read(part).trim());
 }
 
 function codeReview({ repo, pr, before, by, folder }) {
@@ -158,6 +183,18 @@ function codeReview({ repo, pr, before, by, folder }) {
     recordOf: (form) => newRecord(pr, round, by, form, before.evidence?.text),
     bodyOf: bodyFor,
     postedIn: (result) => result.rounds.length,
+  };
+}
+
+function claimsReview(context) {
+  const { repo, pr, before, by, folder } = context;
+  const round = before.rounds.length + 1;
+  return {
+    ...codeReview(context),
+    what: `only the claims, round ${String(round)}, because the code of this commit was reviewed before`,
+    prompt: 'claims-only.md',
+    prepare: () => prepareClaims(repo, pr, before, folder),
+    recordOf: (form) => newRecordOfClaims(pr, round, by, form, before.evidence.text),
   };
 }
 
@@ -239,7 +276,7 @@ export function bodyFor(record) {
   );
   const checked = earlier.map((entry) => `- ${entry.settled ? '✅' : '❌'} \`${entry.id}\`: ${plain(entry.why)}`);
   const shown = [
-    `${HEADING}${String(round)}: ${name} (${effort}) reviewed ${short(record.commit)}`,
+    `${HEADING}${String(round)}: ${name} (${effort}) ${record.only ? 'looked only at the claims of' : 'reviewed'} ${short(record.commit)}`,
     plain(summary),
     ...(told.length > 0 ? told : ['✅ No new findings.']),
     ...(checked.length > 0 ? [`### Earlier findings\n\n${checked.join('\n')}`] : []),
@@ -340,6 +377,7 @@ export async function run(args, tool) {
   if (!Object.hasOwn(policy.reviewers, family ?? '')) throw new Error(`say who reviews: --with ${Object.keys(policy.reviewers).join(' or --with ')}`);
   const repo = repoHere();
   const start = readNow(repo, number);
+  if (values.again) start.result.onlyClaims = null;
   const { pr, result: before } = start;
   if (pr.state !== 'open' && !values['dry-run']) throw new Error(`${repo}#${String(number)} is ${pr.state}`);
   const { evidence } = before;
@@ -375,7 +413,7 @@ export async function run(args, tool) {
     folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
     try {
       const context = { repo, pr: then.pr, before: then.result, by, folder, proof };
-      const job = proof ? evidenceReview(context) : codeReview(context);
+      const job = proof ? evidenceReview(context) : then.result.onlyClaims ? claimsReview(context) : codeReview(context);
       job.prepare();
       log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(then.pr.head.sha)}: ${job.what}. This takes a few minutes`);
       const started = Date.now();
@@ -410,7 +448,7 @@ export async function run(args, tool) {
       }
     }
     tell(number, now.result);
-    if (reviewing) tellFirstReview(number, now.result, stoppedBy);
+    if (reviewing && !before.onlyClaims) tellFirstReview(number, now.result, stoppedBy);
     await settings.tell();
   } finally {
     settings.stop();
