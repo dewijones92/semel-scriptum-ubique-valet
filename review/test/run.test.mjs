@@ -21,6 +21,10 @@ if (args[0] === 'repo') {
   process.exit(0);
 }
 const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
+if (world.offline) {
+  console.error('HTTP 502');
+  process.exit(1);
+}
 const input = readFileSync(0, 'utf8');
 const path = args.find((arg) => arg.startsWith('repos/') || arg === 'graphql').split('?')[0];
 if (input.includes('HEAD:')) {
@@ -31,7 +35,7 @@ if (input.includes('HEAD:')) {
 if (args.includes('POST')) {
   const posted = JSON.parse(input);
   const id = world.reviews.length + 1;
-  world.reviews.push({ id, author_association: 'OWNER', submitted_at: new Date().toISOString(), html_url: 'https://example.test/' + id, commit_id: posted.commit_id, body: posted.body });
+  world.reviews.push({ id, author_association: 'OWNER', submitted_at: new Date(Date.now() + world.reviews.length * 3600000).toISOString(), html_url: 'https://example.test/' + id, commit_id: posted.commit_id, body: posted.body });
   writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
   console.log('{}');
 } else if (path.endsWith('/zip')) process.stdout.write(Buffer.from(world.zip, 'base64'));
@@ -44,20 +48,34 @@ else if (path.endsWith('/evidence.json') && !world.evidence) {
   : path.endsWith('/runs') ? { workflow_runs: world.runs }
   : path.endsWith('/pulls/7') ? world.pr
   : path.endsWith('/evidence.json') ? { type: 'file' }
-  : path.endsWith('/activity') ? [{ after: world.tool, timestamp: '2026-12-01T00:00:00Z' }]
+  : path.endsWith('/activity') ? [...(world.toolMovedAt ? [{ after: 'f'.repeat(40), timestamp: world.toolMovedAt }] : []), { after: world.tool, timestamp: '2026-12-01T00:00:00Z' }]
   : []));
 `;
 
 const FAKE_CLAUDE = `#!/usr/bin/env node
-const { appendFileSync, existsSync, readFileSync } = require('node:fs');
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs');
 const prompt = readFileSync(0, 'utf8');
 const seen = (name) => (existsSync(name) ? readFileSync(name).toString('hex') : null);
 const claims = existsSync('claims.md') ? readFileSync('claims.md', 'utf8') : null;
-appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md') }) + '\\n');
-const { proven } = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
+appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
+const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
+const { proven, looks = [], reviews } = world;
+const wanted = existsSync('request.md') ? readFileSync('request.md', 'utf8') : '';
+const found = looks[reviews.length] ?? [];
+if (found === 'fails') {
+  console.log(JSON.stringify({ is_error: true, result: 'Out of usage' }));
+  process.exit(0);
+}
+if (found === 'a push meanwhile') {
+  world.pr.head.sha = 'b'.repeat(40);
+  writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
+}
+if (found === 'GitHub is gone') writeFileSync(process.env.FAKE_WORLD, JSON.stringify({ ...world, offline: true }));
+const findings = (Array.isArray(found) ? found : []).map((severity) => ({ severity, file: 'a.txt', line: 1, title: 'A ' + severity + ' fault', why: 'Given an empty list it divides by zero.', fix: 'Return early.' }));
+const earlier = [...wanted.matchAll(/^### (r\\d+#\\d+) /gm)].map(([, id]) => ({ id, settled: false, why: 'It is still there.' }));
 const form = prompt.startsWith('# Judge the evidence')
   ? { claims: [{ id: 'badge-shows', proven, why: 'The picture shows what it shows.' }] }
-  : { summary: 'The change is sound.', findings: [], earlier: [] };
+  : { summary: 'The change is sound.', findings, earlier };
 console.log(JSON.stringify({ is_error: false, structured_output: form }));
 `;
 
@@ -239,6 +257,80 @@ describe('review-pr does whatever is next', () => {
     await expect(run(args, null)).rejects.toThrow('--dry-run');
     expect(asked()).toHaveLength(0);
     await run([...args, '--dry-run'], null);
+    expect(asked()).toHaveLength(1);
+    expect(reviews()).toEqual([]);
+  });
+});
+
+describe('the first review looks until it finds nothing serious', () => {
+  const looksOf = (...looks) => save({ evidence: false, looks });
+
+  it('looks again after each serious finding, posts every look, and stops at one that brings only minor ones', async () => {
+    looksOf(['major'], ['critical', 'minor'], ['minor'], ['major']);
+    const told = await reviewPr();
+    expect(asked().map(({ again }) => again)).toEqual([false, true, true]);
+    expect(reviews()).toHaveLength(3);
+    expect(told).toContain('❌ To deal with: 1 high, 1 medium, 1 low (round 3)');
+    expect(told).toMatch(/r1#1[\s\S]*r2#1[\s\S]*r2#2/);
+    expect(told).not.toMatch(/r3#1|⚠️/);
+    await reviewPr();
+    expect(asked()).toHaveLength(3);
+  }, 30_000);
+
+  it('looks once when the first look brings nothing serious', async () => {
+    looksOf(['minor'], ['major']);
+    expect(await reviewPr()).toContain('1 low (round 1)');
+    expect(asked()).toHaveLength(1);
+  });
+
+  it('ends at the limit, and says that there may be more', async () => {
+    const { maxLooks } = policy.firstReview;
+    looksOf(...Array(maxLooks + 2).fill(['major']));
+    expect(await reviewPr()).toContain(`stopped after ${String(maxLooks)} looks`);
+    await reviewPr();
+    expect(reviews()).toHaveLength(maxLooks);
+  }, 30_000);
+
+  it('keeps what it found when a later look fails, and goes on from there the next time', async () => {
+    looksOf(['major'], 'fails');
+    const told = await reviewPr();
+    expect(told).toContain('r1#1');
+    expect(told).toContain('The first review is not finished');
+    expect(reviews()).toHaveLength(1);
+    looksOf(['major'], ['minor']);
+    expect(await reviewPr()).not.toContain('not finished');
+    expect(reviews()).toHaveLength(2);
+    expect(asked().at(-1).again).toBe(true);
+  }, 30_000);
+
+  it('stops when the tool moved on, because its looks do not count any more', async () => {
+    looksOf(...Array(9).fill(['major']));
+    save({ toolMovedAt: new Date(Date.now() + 30 * 60_000).toISOString() });
+    const told = await reviewPr();
+    expect(told).toContain('The first review is not finished: review-pr itself has a newer version');
+    expect(told).toContain('again and it goes on');
+    expect(asked()).toHaveLength(2);
+  }, 30_000);
+
+  it('does not promise to go on when a push ended it', async () => {
+    looksOf(['major'], 'a push meanwhile');
+    const told = await reviewPr();
+    expect(told).toContain('No review of bbbbbbb yet');
+    expect(told).toMatch(/The first review ended early: a new commit was pushed/);
+    expect(told).not.toContain('it goes on');
+    expect(reviews()).toHaveLength(1);
+  }, 30_000);
+
+  it('still shows what it found when GitHub cannot be reached any more', async () => {
+    looksOf(['major'], 'GitHub is gone');
+    const told = await reviewPr();
+    expect(told).toContain('r1#1');
+    expect(told).toContain('The first review is not finished');
+  }, 30_000);
+
+  it('looks once in a dry run', async () => {
+    looksOf(['major'], ['major']);
+    await reviewPr('--dry-run');
     expect(asked()).toHaveLength(1);
     expect(reviews()).toEqual([]);
   });

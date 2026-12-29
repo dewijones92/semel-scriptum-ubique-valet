@@ -18,14 +18,25 @@ repository that uses it follows on its next pull request.
 ## How a pull request gets its ✅
 
 1. You push. The status says `❌ No review of abc1234 yet. Run: review-pr 12`.
-2. Run that. Claude's work is reviewed by Opus 5.6 and Gemini's by Neon, both at medium effort. It takes a few minutes and
-   stops itself after 8, so give the command 10. It prints what blocks.
+2. Run that. Claude's work is reviewed by Opus 5.6 and Gemini's by Neon, both at medium effort. One look takes a few minutes and
+   stops itself after 8. The first review of a pull request takes several looks (see below), so run that one in the background.
+   A later one needs 10 minutes at most. It prints what blocks.
 3. Check each finding against the code. Fix it and push, or say why not (see below). A push needs a new review, which also
    says whether the earlier findings are now settled.
 4. Where evidence is switched on, run the same command once more when CI is done. It judges the claims (see below).
 5. When nothing blocks, the status is ✅.
 
 `review-pr` always does whatever is next, and the status always says what that is.
+
+### The first review looks until it finds nothing serious 🔁
+
+One look misses things, and each fault found later costs a push, a build and another review. So the first review looks at the
+whole change again after every look that found something critical or major, and ends when a look brings only minor findings or none.
+
+- At most 5 looks (`firstReview.maxLooks` in [`policy.json`](policy.json)). When even the last one found something serious, it says so.
+- Each look is posted at once, as a round of its own. If the command is stopped halfway, nothing is lost: run it again and it goes on.
+  It also stops when `review-pr` itself gets a new version meanwhile, because an old copy does not count.
+- Wait for the end before you fix and push. A push ends the first review, and later reviews look once, at what changed.
 
 ## Evidence that it works 📸
 
@@ -83,10 +94,11 @@ The files come only from runs of this repository, not of a fork, for exactly the
 |---|---|---|
 | critical | high | ❌ Always blocks, in every round |
 | major | medium | ❌ Always blocks, in every round |
-| minor | low | ❌ Blocks in the first review that can be read, normally round 1, and in any round that also brought high or medium. Otherwise 🙈 ignored |
+| minor | low | ❌ Blocks in the first round that can be read, normally round 1, and in any round that also brought high or medium. Otherwise 🙈 ignored, also in a later look of the first review |
 
 Each review is a round. A finding keeps the round it arrived in, so a minor one from round 1 still has to be settled in
-round 5. From round 2 on, the reviewer looks for new findings only in what changed since the last review.
+round 5. From round 2 on, the reviewer looks for new findings only in what changed since the last review. The extra looks of
+the first review are rounds too, and they cover the whole change.
 
 A comment thread started by a person blocks until it is resolved. Threads from bots such as CodeRabbit never block: they
 are worth reading, and nothing waits for them.

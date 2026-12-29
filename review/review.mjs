@@ -38,7 +38,14 @@ export function toJudge(findings) {
   };
 }
 
-export function request(pr, { rounds, findings }) {
+const ANOTHER_LOOK = [
+  '# Another look at the same commit',
+  'Nothing changed since the last round, but one look misses faults, and where one serious fault is, there is often another. So ' +
+    'look at the whole change again, for what the earlier rounds missed. Begin with the files, states and cases that no finding here is about. ' +
+    'Do not report a fault again in other words, and do not call a small one serious to have something to say. An empty list is a good end.',
+];
+
+export function request(pr, { rounds, findings, firstReview }) {
   const { open, answered } = toJudge(findings);
   const describe = (finding) =>
     [
@@ -50,6 +57,7 @@ export function request(pr, { rounds, findings }) {
   return [
     `# Round ${String(rounds.length + 1)}: ${pr.title}`,
     pr.body ?? '',
+    ...(firstReview ? ANOTHER_LOOK : []),
     '# Open findings from earlier rounds: judge each one under `earlier`',
     ...(open.length > 0 ? open.map(describe) : ['None.']),
     ...(answered.length > 0 ? ['# Findings the author says are dealt with: judge these under `earlier` too', ...answered.map(describe)] : []),
@@ -262,6 +270,26 @@ function proofFor(repo, pr, { claims, judged }) {
   return { wait: `❌ ${runs > 0 ? 'CI is done, but there is' : `CI has not run on ${head}, so there is`} nothing for ${none}. Correct the name in the claim, or add what makes it and push. Then run ${run} again.` };
 }
 
+function readNow(repo, number) {
+  const read = readPullRequest(repo, number);
+  return { pr: read.pr, result: judge(read) };
+}
+
+function readAgain(repo, number, last) {
+  try {
+    return readNow(repo, number);
+  } catch (error) {
+    log(`could not read #${String(number)} again, so this is what was known before: ${error.message.split('\n')[0]}`);
+    return last;
+  }
+}
+
+function tellFirstReview(number, { firstReview }, stoppedBy) {
+  if (stoppedBy && firstReview?.goesOn) console.log(`\n⚠️ The first review is not finished: ${stoppedBy}\nWhat it found so far is posted. Run review-pr ${String(number)} again and it goes on.`);
+  else if (stoppedBy && !firstReview) console.log(`\n⚠️ The first review ended early: ${stoppedBy}\nThe next one looks once, at what changed since.`);
+  else if (firstReview?.stoppedAtTheLimit) console.log(`\n⚠️ The first review stopped after ${String(firstReview.looks)} looks, and the last one still found something serious. There may be more.`);
+}
+
 function movedOn(then, now, postedIn) {
   if (now.pr.head.sha !== then.pr.head.sha) return 'a new commit was pushed';
   if (now.pr.base.ref !== then.pr.base.ref) return 'the base branch changed';
@@ -294,14 +322,13 @@ export async function run(args, tool) {
   if (!tool && !values['dry-run']) throw new Error('--local runs a copy that may differ from main, so it only works with --dry-run');
   if (!Object.hasOwn(policy.reviewers, family ?? '')) throw new Error(`say who reviews: --with ${Object.keys(policy.reviewers).join(' or --with ')}`);
   const repo = repoHere();
-  const read = readPullRequest(repo, number);
-  const { pr } = read;
-  const before = judge(read);
+  const start = readNow(repo, number);
+  const { pr, result: before } = start;
   if (pr.state !== 'open' && !values['dry-run']) throw new Error(`${repo}#${String(number)} is ${pr.state}`);
   const { evidence } = before;
   if (evidence?.problems.length > 0)
     throw new Error(`${repo} asks for evidence. Put this right in the description of #${String(number)} first, then run review-pr ${String(number)} again:\n- ${evidence.problems.join('\n- ')}`);
-  const reviewing = !before.reviewed || values.again;
+  const reviewing = !before.reviewed || values.again || before.firstReview?.goesOn;
   const unproven = evidence?.claims.length > 0 && (!evidence.judged || evidence.verdicts.some((verdict) => !verdict.settled));
   if (!reviewing && !unproven) {
     log(`${short(pr.head.sha)} is reviewed already; add --again for another review of the same commit`);
@@ -318,38 +345,59 @@ export async function run(args, tool) {
     return console.log(`\n${proof.wait}`);
   }
   const { name, effort } = policy.reviewers[family];
-  const folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
+  const by = { family, tool: tool ?? NOT_ON_MAIN };
   const settings = checkBeside(repo);
-  const cleanUp = () => {
-    settings.stop();
-    rmSync(folder, { recursive: true, force: true });
-  };
+  let folder = null;
+  const removeFolder = () => folder && rmSync(folder, { recursive: true, force: true });
   const onSignal = (signal) => {
     stopReviewer();
-    cleanUp();
+    settings.stop();
+    removeFolder();
     process.exit(SIGNALS[signal]);
+  };
+  const look = async (then) => {
+    folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
+    try {
+      const context = { repo, pr: then.pr, before: then.result, by, folder, files: proof?.files };
+      const job = proof ? evidenceReview(context) : codeReview(context);
+      job.prepare();
+      log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(then.pr.head.sha)}: ${job.what}. This takes a few minutes`);
+      const started = Date.now();
+      const record = await fillIn(job, family, folder);
+      log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s`);
+      if (values['dry-run']) return void console.log(job.bodyOf(record));
+      const now = readNow(repo, number);
+      const moved = movedOn(then, now, job.postedIn);
+      if (moved) throw new Error(`${moved} during this review, so it was not posted. Run review-pr ${String(number)} again`);
+      postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: then.pr.head.sha, event: 'COMMENT', body: job.bodyOf(record) });
+      return readNow(repo, number);
+    } finally {
+      removeFolder();
+    }
   };
   for (const signal of Object.keys(SIGNALS)) process.once(signal, onSignal);
   try {
-    const context = { repo, pr, before, by: { family, tool: tool ?? NOT_ON_MAIN }, folder, files: proof?.files };
-    const job = proof ? evidenceReview(context) : codeReview(context);
-    job.prepare();
-    log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(pr.head.sha)}: ${job.what}. This takes a few minutes`);
-    const started = Date.now();
-    const record = await fillIn(job, family, folder);
-    log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s`);
-    if (values['dry-run']) {
-      console.log(job.bodyOf(record));
-      return await settings.tell();
+    if (reviewing && !values['dry-run'] && (before.rounds.length === 0 || before.firstReview?.goesOn))
+      log(`a first review looks again until a look finds nothing serious, at most ${String(policy.firstReview.maxLooks)} times. Each look is posted at once. If this is stopped halfway, run it again and it goes on`);
+    let now = await look(start);
+    if (!now) return await settings.tell();
+    let stoppedBy = null;
+    while (reviewing && !stoppedBy && now.result.firstReview?.goesOn) {
+      log(`look ${String(now.result.firstReview.looks)} of the first review found something serious, so it looks again`);
+      const { looks } = now.result.firstReview;
+      try {
+        now = await look(now);
+        if (now.result.firstReview?.looks <= looks) stoppedBy = 'review-pr itself has a newer version now, so its last look does not count.';
+      } catch (error) {
+        stoppedBy = error.message;
+        now = readAgain(repo, number, now);
+      }
     }
-    const now = readPullRequest(repo, number);
-    const moved = movedOn({ pr, result: before }, { pr: now.pr, result: judge(now) }, job.postedIn);
-    if (moved) throw new Error(`${moved} during this review, so it was not posted. Run review-pr ${String(number)} again`);
-    postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body: job.bodyOf(record) });
-    tell(number, judge(readPullRequest(repo, number)));
+    tell(number, now.result);
+    if (reviewing) tellFirstReview(number, now.result, stoppedBy);
     await settings.tell();
   } finally {
-    cleanUp();
+    settings.stop();
     for (const signal of Object.keys(SIGNALS)) process.off(signal, onSignal);
   }
 }
