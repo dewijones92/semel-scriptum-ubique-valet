@@ -24,6 +24,8 @@ const REVIEW_TIMEOUT_MS = 8 * 60_000;
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--wait] [--again] [--dry-run [--local]] [--any-author]\n   or: review-pr --settings [--repo owner/name | --all]';
 const NOT_ON_MAIN = '0'.repeat(40);
+const OUTDATED = 'review-pr itself has a newer version now, so its last look does not count.';
+const NO_FILE = 'None: its job ran again and made none this time.';
 
 function sh(command, args, cwd) {
   return execFileSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], timeout: GIT_TIMEOUT_MS }).trim();
@@ -135,7 +137,7 @@ function prepareEvidence(repo, pr, claims, files, folder) {
   }
   const told = claims.map((claim) => {
     const from = files.filter((file) => file.id === claim.id).map(({ path, job, workflow }) => `- evidence/${path} (job ${job} of the workflow ${inCell(workflow)})`);
-    return `## ${claim.id} (${labelOf(claim)})\n\n${claim.text}\n\nFiles:\n\n${from.join('\n')}`;
+    return `## ${claim.id} (${labelOf(claim)})\n\n${claim.text}\n\nFiles:\n\n${from.join('\n') || NO_FILE}`;
   });
   writeFileSync(join(folder, 'claims.md'), `# Claims about: ${pr.title}\n\n${told.join('\n\n')}\n`);
 }
@@ -153,8 +155,9 @@ export function wrongEarlier(form, findings) {
   return onceEach(form.earlier, [...open, ...answered].map((finding) => finding.id), 'form.earlier', 'request.md');
 }
 
-export function wrongClaims(form, claims) {
-  return onceEach(form.claims, claims.map((claim) => claim.id), 'form.claims', 'claims.md');
+export function wrongClaims(form, claims, files) {
+  const withoutFile = claims.filter(({ id }) => !files.some((file) => file.id === id) && form.claims.some((entry) => entry.id === id && entry.proven));
+  return [...onceEach(form.claims, claims.map((claim) => claim.id), 'form.claims', 'claims.md'), ...withoutFile.map(({ id }) => `form.claims: ${id} has no file, so it is not proven`)];
 }
 
 export function wrongPlaces(form, code) {
@@ -201,10 +204,6 @@ function claimsReview(context) {
   };
 }
 
-function artifactsOf(files) {
-  return [...new Set(files.map((file) => file.artifact))];
-}
-
 function evidenceReview({ repo, pr, before, by, folder, proof: { claims, files } }) {
   return {
     kind: 'evidence',
@@ -212,8 +211,8 @@ function evidenceReview({ repo, pr, before, by, folder, proof: { claims, files }
     prompt: 'evidence.md',
     schema: evidenceSchema,
     prepare: () => prepareEvidence(repo, pr, claims, files, folder),
-    wrongIn: (form) => wrongClaims(form, claims),
-    recordOf: (form) => newJudgement(pr, by, form, textOf(claims), artifactsOf(files)),
+    wrongIn: (form) => wrongClaims(form, claims, files),
+    recordOf: (form) => newJudgement(pr, by, form, textOf(claims), files),
     bodyOf: (record) => evidenceBody(record, claims, files, before.evidence.verdicts),
     postedIn: (result) => result.evidence?.judgements.length,
   };
@@ -307,7 +306,7 @@ function tell(number, result) {
 function toJudgeAgain(verdict, files, newest) {
   const made = files.filter((file) => file.id === verdict.claim.id);
   if (made.some((file) => !verdict.artifacts.includes(file.artifact))) return true;
-  return !verdict.settled && verdict.artifacts.some((id) => !newest.includes(id));
+  return verdict.artifacts.some((id) => !newest.includes(id));
 }
 
 function proofFor(repo, pr, evidence) {
@@ -322,9 +321,10 @@ function proofFor(repo, pr, evidence) {
     return { wait: `⚠️ Every claim is proven, but not all the files can be read now, so a newer one could be missed:\n- ${unread.join('\n- ')}` };
   if (unread.length > 0) return { wait: `❌ Not all the evidence for ${head} can be read, so nothing is judged. Put this right, then run ${run} again:\n- ${unread.join('\n- ')}` };
   const again = verdicts.filter((verdict) => toJudgeAgain(verdict, files, newest)).map((verdict) => verdict.claim);
-  const next = claims.filter((claim) => unjudged.includes(claim) || again.includes(claim));
-  if (missing.length === 0 && next.length === 0) return { wait: `The evidence for ${head} is judged already, and there is no newer file.` };
-  if (missing.length === 0) return { claims: next, files: files.filter((file) => next.some((claim) => claim.id === file.id)) };
+  const complete = !missing.some((claim) => unjudged.includes(claim));
+  const next = claims.filter((claim) => again.includes(claim) || (complete && unjudged.includes(claim)));
+  if (next.length > 0) return { claims: next, files: files.filter((file) => next.some((claim) => claim.id === file.id)) };
+  if (missing.length === 0) return { wait: `The evidence for ${head} is judged already, and there is no newer file.` };
   const none = missing.map((claim) => `${claim.id} (${wantedFor(claim)})`).join(', ');
   return { wait: `❌ ${runs > 0 ? 'CI is done, but there is' : `CI has not run on ${head}, so there is`} nothing for ${none}. Correct the name in the claim, or add what makes it and push. Then run ${run} again.` };
 }
@@ -410,7 +410,7 @@ async function reviewCode({ repo, number, dryRun, look }, start) {
     const { looks } = now.result.firstReview;
     try {
       now = await look(now);
-      if (now.result.firstReview?.looks <= looks) stoppedBy = 'review-pr itself has a newer version now, so its last look does not count.';
+      if (now.result.firstReview?.looks <= looks) stoppedBy = OUTDATED;
     } catch (error) {
       stoppedBy = error.message;
       now = readAgain(repo, number, now);
@@ -460,7 +460,7 @@ function newerCopy(tool, newest) {
     const found = newest();
     return found.commit === tool ? null : found;
   } catch (error) {
-    log(`${error.message}. So this copy goes on`);
+    log(`${error.message}. So it stays with this copy`);
     return null;
   }
 }
@@ -471,7 +471,7 @@ async function finish(session, start, { newest, everyMs, maxMs, startMs }) {
   const blocked = ({ result }) => result.blocking.some((finding) => finding.level !== 'claim');
   let now = start;
   for (;;) {
-    if (needsALook(now.result)) return { now };
+    if (needsALook(now.result)) return { now, newer: newerCopy(session.tool, newest) };
     if (blocked(now)) return { now, why: 'something blocks' };
     const seen = await waitForCI(session, now.pr.head.sha, limits);
     if (seen.why) return { now: readAgain(session.repo, session.number, now), why: seen.why };
@@ -546,7 +546,7 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
   try {
     const { now, stoppedBy } = reviewing ? await reviewCode(session, start) : { now: proof ? await session.look(start, proof) : start, stoppedBy: null };
     if (!now) return await session.settings.tell();
-    ended = values.wait && !stoppedBy ? await finish(session, now, { newest, everyMs, maxMs, startMs }) : { now };
+    ended = values.wait && (!stoppedBy || stoppedBy === OUTDATED) ? await finish(session, now, { newest, everyMs, maxMs, startMs }) : { now };
     if (!ended.newer) {
       tell(number, ended.now.result);
       if (reviewing && !before.onlyClaims) tellFirstReview(number, ended.now.result, stoppedBy);

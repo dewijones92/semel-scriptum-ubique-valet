@@ -110,7 +110,7 @@ describe('the judgement of the evidence', () => {
   const judged = { claims: [verdict('stays-locked', false), verdict('badge-shows', true)] };
 
   it('shows each claim, its verdict and its file, and holds the same form for the gate', () => {
-    const record = newJudgement(pr, BY, judged, 'the claims', [1, 2]);
+    const record = newJudgement(pr, BY, judged, 'the claims', files);
     const body = evidenceBody(record, claims, files);
     expect(body).toContain('## 📸 Evidence: Opus 5.6 (medium) judged aaaaaaa');
     expect(body).toMatch(/\| ✅ \| `badge-shows` \(screenshot\): The badge \\\| shows \|.*\[badge-shows\.png from job-0\]\(https:\/\/example\.test\/runs\/1\) \|\n\| ❌ \| `stays-locked`.*from job-1\]\(.*from job-2\]\(/);
@@ -121,17 +121,23 @@ describe('the judgement of the evidence', () => {
 
   it('says how many were proven before, in which round, and shows none of those', () => {
     const before = [{ claim: { id: 'other' }, settled: true, judgedIn: 2, url: 'https://example.test/2' }, { claim: { id: 'unproven' }, settled: false, judgedIn: 2, url: 'https://example.test/2' }];
-    const body = evidenceBody(newJudgement(pr, BY, judged, 'the claims', [1, 2]), claims, files, before);
+    const body = evidenceBody(newJudgement(pr, BY, judged, 'the claims', files), claims, files, before);
     expect(body).toContain('not judged again: 1 in [round 2](https://example.test/2).');
-    expect(evidenceBody(newJudgement(pr, BY, judged, 'the claims', [1, 2]), claims, files, before.slice(1))).not.toContain('Proven before');
+    expect(evidenceBody(newJudgement(pr, BY, judged, 'the claims', files), claims, files, before.slice(1))).not.toContain('Proven before');
   });
 
   it('must hold every claim exactly once', () => {
-    const wrong = (...ids) => wrongClaims({ claims: ids.map((id) => verdict(id, true)) }, claims).length;
+    const wrong = (...ids) => wrongClaims({ claims: ids.map((id) => verdict(id, true)) }, claims, files).length;
     expect(wrong('badge-shows', 'stays-locked')).toBe(0);
     expect(wrong('badge-shows')).toBe(1);
     expect(wrong('badge-shows', 'badge-shows', 'stays-locked')).toBe(1);
     expect(wrong('badge-shows', 'stays-locked', 'other')).toBe(1);
+  });
+
+  it('cannot call a claim proven that has no file', () => {
+    const wrong = (proven) => wrongClaims({ claims: [verdict('badge-shows', true), verdict('stays-locked', proven)] }, claims, files.slice(0, 1));
+    expect(wrong(false)).toEqual([]);
+    expect(wrong(true)).toEqual(['form.claims: stays-locked has no file, so it is not proven']);
   });
 });
 

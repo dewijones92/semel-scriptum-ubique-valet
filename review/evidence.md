@@ -23,6 +23,8 @@ Open every file, and compare what is in it with the words of the claim. All of t
 A claim has several files when several jobs made one: the newest file of every job is there. They must not disagree. If one
 shows that the claim is untrue, it is not proven, whatever the others show. Name that job in `why`.
 
+A claim can have no file: its job ran again and made none this time. Then it is not proven. Say so in `why`.
+
 - **A screenshot**: look at the picture. It must be the right screen, in the state the claim describes. An error, an empty
   page, a loading screen or something cut off proves nothing.
   Then look at the rest of the picture as the person who will use it. Text that runs out of its button or box, parts that cover each

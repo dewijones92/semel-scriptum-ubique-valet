@@ -53,7 +53,7 @@ if (args.includes('POST')) {
   world.reviews.push({ id, author_association: 'OWNER', submitted_at: new Date(Date.now() + world.reviews.length * 3600000).toISOString(), html_url: 'https://example.test/' + id, commit_id: posted.commit_id, body: posted.body });
   writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
   console.log('{}');
-} else if (path.endsWith('/zip')) process.stdout.write(Buffer.from(world.zip, 'base64'));
+} else if (path.endsWith('/zip')) process.stdout.write(Buffer.from(world.zips?.[path.split('/').at(-2)] ?? world.zip, 'base64'));
 else if (path.endsWith('/evidence.json') && !world.evidence) {
   console.error('gh: Not Found (HTTP 404)');
   process.exit(1);
@@ -291,6 +291,35 @@ describe('review-pr does whatever is next', () => {
       expect(await reviewPr()).toMatch(/1 claim not proven[\s\S]*claim stays-locked/);
       expect(asked()).toHaveLength(3);
     }, 30_000);
+
+    it('takes the proof away when its job ran again and made no file for it, and still judges the other one', async () => {
+      await reviewPr();
+      expect(await reviewPr()).toContain('2 claims proven');
+      save({ artifacts: again(), zips: { 11: storedZip('badge-shows.png') } });
+      await expect(reviewPr()).rejects.toThrow('no usable review');
+      expect(asked().at(-1).prompt).toContain('stays-locked has no file, so it is not proven');
+      save({ proven: [] });
+      expect(await reviewPr()).toContain('2 claims not proven');
+      expect(asked().at(-1).claims).toMatch(/## badge-shows [\s\S]*badge-shows\.png[\s\S]*## stays-locked [\s\S]*None: its job ran again/);
+      const before = asked().length;
+      expect(await reviewPr()).toContain('nothing for stays-locked');
+      expect(asked()).toHaveLength(before);
+    }, 30_000);
+
+    it('judges only what the job that ran again had made, also when another job still has a file for it', async () => {
+      const [first] = world.artifacts;
+      const device = (id, attempt) => ({ ...first, id, name: `evidence-device-0-${String(attempt)}-0a1b2c3d` });
+      save({ artifacts: [first, device(11, 1)], zips: { 11: storedZip('stays-locked.png') } });
+      await reviewPr();
+      expect(await reviewPr()).toContain('2 claims proven');
+      save({ artifacts: [first, device(11, 1), device(12, 2)], zips: { 11: storedZip('stays-locked.png'), 12: storedZip('other.png') } });
+      expect(await reviewPr()).toContain('2 claims proven');
+      expect(asked()).toHaveLength(3);
+      expect(asked().at(-1).claims).toContain('stays-locked');
+      expect(asked().at(-1).claims).not.toContain('badge-shows');
+      expect(await reviewPr()).toContain('judged already');
+      expect(asked()).toHaveLength(3);
+    }, 30_000);
   });
 
   it('says that a newer file could be missed when every claim is proven and a file is gone', async () => {
@@ -492,6 +521,15 @@ describe('review-pr --wait', () => {
     const newest = () => ({ folder: join(folder, 'newer'), commit: 'f'.repeat(40) });
     expect(await reviewPrWith({ newest }, '--again', '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait by ${'f'.repeat(40)}`);
     expect(asked()).toHaveLength(1);
+  }, 30_000);
+
+  it('lets the newest version go on when the tool moved during the first review', async () => {
+    mkdirSync(join(folder, 'newer/review'), { recursive: true });
+    writeFileSync(join(folder, 'newer/review/review.mjs'), 'export const run = async (args, commit) => console.log(`newer: ${args.join(" ")} by ${commit}`);\n');
+    const newest = () => ({ folder: join(folder, 'newer'), commit: 'f'.repeat(40) });
+    save({ looks: Array(9).fill(['major']), toolMovedAt: new Date(Date.now() + 30 * 60_000).toISOString() });
+    expect(await reviewPrWith({ newest }, '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait by ${'f'.repeat(40)}`);
+    expect(asked()).toHaveLength(2);
   }, 30_000);
 
   it('goes on itself when it cannot find out which version is the newest', async () => {

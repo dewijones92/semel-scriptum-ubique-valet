@@ -36,7 +36,8 @@ After the code review it looks at CI once a minute, and judges the claims when C
 It stops at once, and says why, when something blocks, a new commit is pushed, the pull request is closed or merged, or the limit is over
 (`wait.maxMinutes` in [`policy.json`](policy.json)). It also stops when CI has not started after `wait.startMinutes`, as with a conflict.
 When a job of CI ended red it says which one, and still judges what CI made. When the claims were edited meanwhile it looks at those
-first. When `review-pr` itself got a new version, that one goes on. Where evidence is not switched on it waits for CI all the same.
+first. When `review-pr` itself got a new version, that one goes on, also halfway through a first review.
+Where evidence is not switched on it waits for CI all the same.
 
 ### The first review looks until it finds nothing serious 🔁
 
@@ -97,7 +98,8 @@ can change freely.
 
 **A proven claim stays proven.** Each claim keeps the newest verdict on exactly its own line: id, kind, test and words. So after
 you correct one claim, only that one is judged again. A claim is also judged again when a job that made one of its files ran again,
-because a pass can become a failure. The posted table shows what was judged this time, and says how many were proven before.
+because a pass can become a failure. When that job made no file for it this time, it is not proven any more. The posted table shows
+what was judged this time, and says how many were proven before.
 
 **When only the claims changed, only the claims are looked at.** The commit is the same and its code was reviewed, so the next round
 says whether the claims are the right ones now, and judges the open findings. It sees the claims before and after, and how each was
