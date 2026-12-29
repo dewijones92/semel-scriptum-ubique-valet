@@ -13,6 +13,14 @@ The rules for agents in all my repositories, so that no repository repeats them.
 - **Look at the screen** after a change to it. Green tests have hidden broken pages before.
 - **Anything slow that a person starts shows itself**: what it is doing while it runs, then ✅ or ❌. Never silence.
 - **Log what was decided and why**, and why nothing happened. Start those lines with `dewidebug` and leave them in.
+- **Collect diagnostics from real devices, and check them before guessing.** Any app that runs on a phone, browser or other
+  device away from the agent should give the person an easy way to record and send — or save and share, where the app has no
+  server of its own — a problem report: recent `dewidebug` logs, app version, device and state facts, scrubbed of secrets and
+  private data, and sent only when the person asks (or on a crash, where the repo allows it). Before guessing at a fault seen
+  on a real device, read any diagnostic report already collected or ask for one; when fixing a fault or adding device-facing
+  behaviour, make sure its `dewidebug` lines and state facts reach that report. If a device-facing app has no diagnostics path
+  yet, propose adding one (sending to the owner's report box when the app has a server, or saving and sharing a file when it
+  does not) rather than leaving future bugs blind.
 - **No new code comments.** The why goes in the commit message, the pull request or a decision record.
 - **Docs change with the code**, in the same pull request. A stale doc is worse than none.
 - **A warning is either fixed or suppressed on its own line**, with the reason in the commit message.
@@ -57,8 +65,9 @@ The rules for agents in all my repositories, so that no repository repeats them.
 
 ## A batch of work 📦
 
-1. **Read the code first, then ask.** Ask the owner only what the code cannot answer: scope, defaults, trade-offs. Write the
-   answers down where they survive the session.
+1. **Read the code first, then ask.** Ask the owner only what the code cannot answer: scope, defaults, trade-offs. When a
+   device-facing app has no diagnostics collection yet, ask whether to add it too. Write the answers down where they survive
+   the session.
 2. **Build it** as above.
 3. **End with a soak.** Run the slow checks more than once and look at every changed screen in the deployed version. A test
    that fails now and then is a finding, not noise.
