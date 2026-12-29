@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { encode, newRecord } from '../../lib/form.mjs';
 import { findingsFrom, roundsFrom } from '../../lib/judge.mjs';
+import { rememberEnvironment } from '../../lib/test/environment.mjs';
 import { prepare } from '../review.mjs';
 
 const folder = mkdtempSync(join(tmpdir(), 'prepare-'));
 const repo = join(folder, 'repo');
-const before = { ...process.env };
+const restoreEnvironment = rememberEnvironment();
 const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: repo, encoding: 'utf8' }).trim();
 const commits = [];
 
@@ -38,9 +39,7 @@ beforeAll(() => {
   process.env.GIT_CONFIG_GLOBAL = join(folder, 'gitconfig');
 });
 
-afterAll(() => {
-  process.env = before;
-});
+afterAll(restoreEnvironment);
 
 function review(id, sha, body) {
   return { id, author_association: 'OWNER', submitted_at: `2026-12-23T1${String(id)}:00:00Z`, html_url: '', commit_id: sha, body };

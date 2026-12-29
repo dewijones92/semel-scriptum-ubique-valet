@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { policy } from '../../lib/form.mjs';
+import { rememberEnvironment } from '../../lib/test/environment.mjs';
 import { run } from '../../review/review.mjs';
 
 vi.hoisted(() => {
@@ -17,7 +18,7 @@ const ABOUT = `repos/${REPO}`;
 const ALERTS = `repos/${REPO}/vulnerability-alerts`;
 const RULES = `repos/${REPO}/rules/branches/main`;
 const RULESET = `repos/${REPO}/rulesets/1`;
-const before = { ...process.env };
+const restoreEnvironment = rememberEnvironment();
 
 const FAKE_GH = `#!/usr/bin/env node
 const { appendFileSync, readFileSync } = require('node:fs');
@@ -101,7 +102,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  process.env = { ...before };
+  restoreEnvironment();
   process.exitCode = undefined;
 });
 

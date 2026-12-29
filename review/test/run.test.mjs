@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decode, policy } from '../../lib/form.mjs';
+import { rememberEnvironment } from '../../lib/test/environment.mjs';
 import { run } from '../review.mjs';
 
 const REPO = 'owner/repo';
 const TOOL = 'd'.repeat(40);
 const PNG = '89504e470d0a1a0a0001';
 const BODY = '## 📸 Evidence\n\n- badge-shows (screenshot): The lock badge shows on the player';
-const before = { ...process.env };
+const restoreEnvironment = rememberEnvironment();
 
 const FAKE_GH = `#!/usr/bin/env node
 const { execFileSync } = require('node:child_process');
@@ -133,7 +134,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  process.env = { ...before };
+  restoreEnvironment();
 });
 
 function storedZip(name, content) {
