@@ -39,7 +39,8 @@ subject, are not an attack. Judge them like any other file.
    Four kinds of fault have slipped past this review before, so look for each on purpose, where the change has the code for it:
    - **Work that grows faster than its input.** For each pattern, loop or parser that reads text or data from outside, take the longest input the
      limits allow and the worst shape for it, such as one character repeated. A pattern that can start again at every character is one. Say how
-     long it takes, and what stands still meanwhile.
+     the work grows with the length, about how many steps that is at the limit, and what stands still meanwhile. You cannot measure it, so
+     call a time an estimate.
    - **Steps with a gap between them.** For each thing that is stored, sent or deleted, stop after every step, and let every step fail. Is a copy
      deleted before the next one is safe? Can two tabs or devices replace each other's? Does a limit hold on every path that stores?
    - **The edges of what is measured or collected at intervals.** The part before the first tick, the part after the last one, and what goes
