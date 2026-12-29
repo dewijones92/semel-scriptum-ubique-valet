@@ -209,6 +209,8 @@ describe('what CI is doing', () => {
     expect(seen([run(1, { conclusion: 'failure' })], jobs).red()).toEqual([{ name: 'unit', workflow: 'CI', conclusion: 'failure', url: 'https://example.test/job' }]);
     expect(seen([run(1, { conclusion: 'cancelled' })]).red()).toEqual([{ name: 'CI', workflow: 'CI', conclusion: 'cancelled', url: 'https://example.test/runs/1' }]);
     expect(seen([run(1, { conclusion: 'failure' }), run(2)], jobs).red()).toEqual([]);
+    expect(seen([run(1, { status: 'in_progress', conclusion: null })], jobs).red()).toMatchObject([{ name: 'unit' }]);
+    expect(seen([run(1, { status: 'in_progress', conclusion: null })]).red()).toEqual([]);
     expect(seen([run(1, { conclusion: 'failure', event: 'push' }), run(2, { event: 'pull_request' })], jobs).red()).toHaveLength(1);
   });
 });
@@ -219,6 +221,12 @@ describe('a run that waits for an approval', () => {
     const waiting = run(1, { status: 'waiting', conclusion: null });
     expect(ciNow(REPO, HEAD, pages([waiting]))).toMatchObject({ started: true, running: [], waiting: [{ name: 'CI', url: 'https://example.test/runs/1' }] });
     expect(ciNow(REPO, HEAD, pages([waiting, run(2)])).waiting).toEqual([]);
+  });
+
+  it('still tells which of its jobs ended red', () => {
+    const jobs = [{ name: 'unit', conclusion: 'failure', html_url: 'https://example.test/job' }, { name: 'deploy', conclusion: null }];
+    const pages = (path) => (path.endsWith('/jobs') ? jobs : [run(1, { status: 'waiting', conclusion: null })]);
+    expect(ciNow(REPO, HEAD, { pages }).red()).toMatchObject([{ name: 'unit' }]);
   });
 });
 

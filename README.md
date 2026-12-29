@@ -35,7 +35,7 @@ After the code review it looks at CI once a minute, and judges the claims when C
 
 It stops, and says why, when a new commit is pushed, the pull request is closed or merged, or the limit is over (`wait.maxMinutes` in
 [`policy.json`](policy.json)). It also stops when something blocks: it looks for that before and after the wait, not during it. And
-it stops when CI has not started after `wait.startMinutes`, as with a conflict. When a job of CI ended red it says which one, and
+it stops when CI has not started after `wait.startMinutes`, as with a conflict. When a job of CI ended red it says which one, also at the limit, and
 still judges what CI made. It does not wait for a run that waits for an approval, but it names it. When the claims were edited
 meanwhile it looks at those first. When `review-pr` itself got a new version, that one goes on, also halfway through a first review.
 Where evidence is not switched on it waits for CI all the same.
@@ -89,7 +89,8 @@ picture with a visible fault in it, such as text that runs out of its button, ev
 `--wait` the command never waits: if CI is still running, or made nothing for a claim, it says so and stops.
 
 Every job counts. When a test ran in two jobs, or in two legs of a matrix, the reviewer sees both results, so a pass in one
-cannot hide a failure in the other. Running a job again replaces only what that job made before.
+cannot hide a failure in the other. Running a job again replaces only what that job made before, and only when it makes evidence
+again. One that makes none leaves the older file counting, and is normally red itself.
 
 **4. Block.** A claim that is not proven always blocks, and no comment can settle it. Fix the code or the test and push, or run
 the CI job again: `review-pr` judges the new file. Or correct the claim.
@@ -98,9 +99,9 @@ The review and the judgement count only for the commit, the base branch and the 
 can change freely.
 
 **A proven claim stays proven.** Each claim keeps the newest verdict on exactly its own line: id, kind, test and words. So after
-you correct one claim, only that one is judged again. A claim is also judged again when a job that made one of its files ran again,
-because a pass can become a failure. When that job made evidence again but no file for it, it is not proven any more. The posted
-table shows what was judged this time, and says how many were proven before.
+you correct one claim, only that one is judged again. A claim is also judged again when a job that made one of its files ran again
+and made evidence, because a pass can become a failure. When there is no file for the claim in it, the claim is not proven any more.
+The posted table shows what was judged this time, and says how many were proven before.
 
 **When only the claims changed, only the claims are looked at.** The commit is the same and its code was reviewed, so the next round
 says whether the claims are the right ones now, and judges the open findings. It sees the claims before and after, and how each was
