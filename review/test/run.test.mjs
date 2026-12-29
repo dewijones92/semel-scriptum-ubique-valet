@@ -21,6 +21,10 @@ if (args[0] === 'repo') {
   process.exit(0);
 }
 const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
+if (world.offline) {
+  console.error('HTTP 502');
+  process.exit(1);
+}
 const input = readFileSync(0, 'utf8');
 const path = args.find((arg) => arg.startsWith('repos/') || arg === 'graphql').split('?')[0];
 if (input.includes('HEAD:')) {
@@ -66,6 +70,7 @@ if (found === 'a push meanwhile') {
   world.pr.head.sha = 'b'.repeat(40);
   writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
 }
+if (found === 'GitHub is gone') writeFileSync(process.env.FAKE_WORLD, JSON.stringify({ ...world, offline: true }));
 const findings = (Array.isArray(found) ? found : []).map((severity) => ({ severity, file: 'a.txt', line: 1, title: 'A ' + severity + ' fault', why: 'Given an empty list it divides by zero.', fix: 'Return early.' }));
 const earlier = [...wanted.matchAll(/^### (r\\d+#\\d+) /gm)].map(([, id]) => ({ id, settled: false, why: 'It is still there.' }));
 const form = prompt.startsWith('# Judge the evidence')
@@ -314,6 +319,13 @@ describe('the first review looks until it finds nothing serious', () => {
     expect(told).toMatch(/The first review ended early: a new commit was pushed/);
     expect(told).not.toContain('it goes on');
     expect(reviews()).toHaveLength(1);
+  }, 30_000);
+
+  it('still shows what it found when GitHub cannot be reached any more', async () => {
+    looksOf(['major'], 'GitHub is gone');
+    const told = await reviewPr();
+    expect(told).toContain('r1#1');
+    expect(told).toContain('The first review is not finished');
   }, 30_000);
 
   it('looks once in a dry run', async () => {

@@ -275,9 +275,18 @@ function readNow(repo, number) {
   return { pr: read.pr, result: judge(read) };
 }
 
+function readAgain(repo, number, last) {
+  try {
+    return readNow(repo, number);
+  } catch (error) {
+    log(`could not read #${String(number)} again, so this is what was known before: ${error.message.split('\n')[0]}`);
+    return last;
+  }
+}
+
 function tellFirstReview(number, { firstReview }, stoppedBy) {
   if (stoppedBy && firstReview?.goesOn) console.log(`\n⚠️ The first review is not finished: ${stoppedBy}\nWhat it found so far is posted. Run review-pr ${String(number)} again and it goes on.`);
-  else if (stoppedBy) console.log(`\n⚠️ The first review ended early: ${stoppedBy}\nThe next one looks once, at what changed since.`);
+  else if (stoppedBy && !firstReview) console.log(`\n⚠️ The first review ended early: ${stoppedBy}\nThe next one looks once, at what changed since.`);
   else if (firstReview?.stoppedAtTheLimit) console.log(`\n⚠️ The first review stopped after ${String(firstReview.looks)} looks, and the last one still found something serious. There may be more.`);
 }
 
@@ -381,7 +390,7 @@ export async function run(args, tool) {
         if (now.result.firstReview?.looks <= looks) stoppedBy = 'review-pr itself has a newer version now, so its last look does not count.';
       } catch (error) {
         stoppedBy = error.message;
-        now = readNow(repo, number);
+        now = readAgain(repo, number, now);
       }
     }
     tell(number, now.result);
