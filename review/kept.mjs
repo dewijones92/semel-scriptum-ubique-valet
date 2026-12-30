@@ -52,7 +52,7 @@ function needsFlock() {
 
 function isSound(git) {
   try {
-    git('fsck', '--connectivity-only', '--no-dangling', '--no-progress');
+    git('fsck', '--no-dangling', '--no-progress');
     return true;
   } catch (error) {
     if (wasLate(error)) throw error;
@@ -70,46 +70,64 @@ export function changeIn(git, from, to) {
   };
 }
 
-export function keptCopy(repo, pr) {
-  needsFlock();
-  const kept = placeOf(repo);
-  const git = gitIn(undefined, { before: ['--git-dir', kept] });
-  const locked = (...how) => gitIn(undefined, { command: 'flock', before: ['--no-fork', ...how, `${kept}.lock`, 'git', '--git-dir', kept, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false'] });
-  const alone = (...args) => {
+const gitOf = (kept) => gitIn(undefined, { before: ['--git-dir', kept] });
+
+function aloneIn(kept, settings) {
+  const locked = (...how) => gitIn(undefined, { command: 'flock', before: ['--no-fork', ...how, `${kept}.lock`, 'git', '--git-dir', kept, ...settings] });
+  return (...args) => {
     try {
       return locked('--nonblock', '--conflict-exit-code', TAKEN)(...args);
     } catch (error) {
       if (String(error.status) !== TAKEN) throw error;
-      log(`another review is fetching ${repo}, so this one waits for it`);
+      log(`another review is at work in ${kept}, so this one waits for it`);
       return locked()(...args);
     }
   };
-  const found = whichOne(kept);
-  const makeIt = () => onceMoreWhenLate(`the copy of ${repo}`, () => make(repo, kept, found));
+}
+
+function openCopy(repo, pr, kept) {
+  const git = gitOf(kept);
+  const alone = aloneIn(kept, ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false']);
   const fetch = (...what) => alone('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', ...what);
   const base = pr.merged ? pr.merge_commit_sha : `+refs/heads/${pr.base.ref}:${BASE}${pr.base.ref}`;
-  const bring = () => {
-    fetch(pr.head.sha, base, `+HEAD:${DEFAULT}`);
-    return git('merge-base', pr.merged ? `${pr.merge_commit_sha}^1` : `${BASE}${pr.base.ref}`, pr.head.sha);
-  };
+  fetch(pr.head.sha, base, `+HEAD:${DEFAULT}`);
+  const start = git('merge-base', pr.merged ? `${pr.merge_commit_sha}^1` : `${BASE}${pr.base.ref}`, pr.head.sha);
+  if (start === pr.head.sha) throw new Error(`#${String(pr.number)} has nothing that ${pr.base.ref} does not have already`);
+  return { git, fetch, start, newest: DEFAULT, putTree: (code) => putTree({ alone, code, sha: pr.head.sha }) };
+}
+
+const failedInGit = (error) => typeof error.status === 'number';
+
+export function withCopy(repo, pr, use) {
+  needsFlock();
+  const kept = placeOf(repo);
+  const found = whichOne(kept);
+  const makeIt = () => onceMoreWhenLate(`the copy of ${repo}`, () => make(repo, kept, found));
   if (!found) {
     log(`there is no copy of ${repo} here yet, so it is fetched once and kept in ${kept}`);
     makeIt();
   }
-  let start;
   try {
-    start = bring();
+    return use(openCopy(repo, pr, kept));
   } catch (error) {
-    if (!found || wasLate(error)) throw error;
-    if (isSound(git)) log(`the newest of ${repo} did not come, so it is asked for once more: ${reasonOf(error)}`);
+    if (!found || !failedInGit(error)) throw error;
+    if (isSound(gitOf(kept))) log(`git failed for ${repo}, so it is tried once more: ${reasonOf(error)}`);
     else {
       log(`the kept copy of ${repo} is damaged, so it is made anew: ${reasonOf(error)}`);
       makeIt();
     }
-    start = bring();
+    return use(openCopy(repo, pr, kept));
   }
-  if (start === pr.head.sha) throw new Error(`#${String(pr.number)} has nothing that ${pr.base.ref} does not have already`);
-  return { git, fetch, start, newest: DEFAULT, putTree: (code) => putTree({ alone, code, sha: pr.head.sha }) };
+}
+
+export function tidy(repo) {
+  const kept = placeOf(repo);
+  if (!existsSync(kept)) return;
+  try {
+    aloneIn(kept, ['-c', 'gc.autoDetach=false'])('gc', '--auto', '--quiet');
+  } catch (error) {
+    log(`the kept copy of ${repo} could not be tidied, which does no harm: ${reasonOf(error)}`);
+  }
 }
 
 function holdsExactly(git, sha) {

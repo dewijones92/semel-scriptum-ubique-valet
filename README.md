@@ -219,8 +219,8 @@ that one itself, it gets that version into `~/.cache/review-pr/` and runs it fro
 started from. When it cannot find out what the newest version is, it stops and reviews nothing.
 
 It keeps one copy of each project in `~/.cache/review-pr/repositories/`, and only fetches what is new into it. Each step takes its files
-from there, always for exactly the commit that GitHub names. You may delete that folder when nothing runs: it is made anew. For every step
-it says how many turns, tokens and seconds it took.
+from there, always for exactly the commit that GitHub names. It is tidied now and then, and made anew when it is damaged. You may delete
+that folder when nothing runs. For every step it says how many turns, tokens and seconds it took.
 
 The gate checks this too, because a copy from before this rule cannot. Every form names the version that made it, and only
 counts if that was the newest on `main` when it was posted. One that was running while `main` moved has 15 minutes more

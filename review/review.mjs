@@ -11,7 +11,7 @@ import { endingsIn, inCell, judge, plain, sawTheCode, short } from '../lib/judge
 import { checkBeside } from '../settings/beside.mjs';
 import { tellSettings } from '../settings/command.mjs';
 import { reasonOf, sh } from './git.mjs';
-import { changeIn, keptCopy } from './kept.mjs';
+import { changeIn, tidy, withCopy } from './kept.mjs';
 import { log } from './log.mjs';
 import { materialFor } from './material.mjs';
 import { wrongNames } from './names.mjs';
@@ -88,14 +88,15 @@ export function request(pr, { rounds, findings, firstReview, onlyClaims, evidenc
 }
 
 function checkOut(repo, pr, folder) {
-  const { fetch, start, putTree } = keptCopy(repo, pr);
-  const git = putTree(join(folder, 'code'));
-  const save = (name, from) => {
-    const change = changeIn(git, from, pr.head.sha);
-    writeFileSync(join(folder, name), `${change.stat()}\n\n${change.text()}\n`);
-  };
-  save('change.diff', start);
-  return { fetch, save, start };
+  return withCopy(repo, pr, ({ fetch, start, putTree }) => {
+    const git = putTree(join(folder, 'code'));
+    const save = (name, from) => {
+      const change = changeIn(git, from, pr.head.sha);
+      writeFileSync(join(folder, name), `${change.stat()}\n\n${change.text()}\n`);
+    };
+    save('change.diff', start);
+    return { fetch, save, start };
+  });
 }
 
 export function prepare(repo, pr, result, folder) {
@@ -494,6 +495,7 @@ function openSession({ repo, number, sha, family, tool, dryRun }) {
   const close = () => {
     settings.stop();
     removeFolder();
+    tidy(repo);
     for (const signal of Object.keys(SIGNALS)) process.off(signal, onSignal);
   };
   return { repo, number, sha, tool, dryRun, settings, look, close };

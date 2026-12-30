@@ -1,7 +1,7 @@
 import { lineOf } from '../lib/evidence.mjs';
 import { policy } from '../lib/form.mjs';
 import { plain } from '../lib/judge.mjs';
-import { changeIn, keptCopy } from './kept.mjs';
+import { changeIn, withCopy } from './kept.mjs';
 import { changedTexts, cutChange, namesNear, namesOf } from './names.mjs';
 
 const MERGED = 'This is merged already. It may have been merged without a review, and it is not known whether it is out yet.\n\n';
@@ -40,18 +40,19 @@ function changeFor({ git, start }, sha, most) {
 
 export function materialFor(repo, pr, { evidence }) {
   const most = policy.words.maxCharacters;
-  const copy = keptCopy(repo, pr);
   const sha = pr.head.sha;
-  const names = namesOf(copy.git, sha);
-  const change = changeFor(copy, sha, most.change);
-  const about = aboutTheProject(copy);
-  const near = namesNear(copy.git, sha, change.files, names, most.names);
-  const parts = [
-    part('request', atMost(`# ${pr.title}\n\n${pr.merged ? MERGED : ''}${pr.body ?? ''}`, most.request)),
-    ...(evidence ? [part('claims', atMost(claimsIn(evidence), most.claims))] : []),
-    ...(about ? [part('project', atMost(about, most.about))] : []),
-    ...(near ? [part('names', near)] : []),
-    part('change', change.text),
-  ];
-  return { text: `\n\n${parts.join('\n\n')}`, names: { ...names, ...change.texts } };
+  return withCopy(repo, pr, (copy) => {
+    const names = namesOf(copy.git, sha);
+    const change = changeFor(copy, sha, most.change);
+    const about = aboutTheProject(copy);
+    const near = namesNear(copy.git, sha, change.files, names, most.names);
+    const parts = [
+      part('request', atMost(`# ${pr.title}\n\n${pr.merged ? MERGED : ''}${pr.body ?? ''}`, most.request)),
+      ...(evidence ? [part('claims', atMost(claimsIn(evidence), most.claims))] : []),
+      ...(about ? [part('project', atMost(about, most.about))] : []),
+      ...(near ? [part('names', near)] : []),
+      part('change', change.text),
+    ];
+    return { text: `\n\n${parts.join('\n\n')}`, names: { ...names, ...change.texts } };
+  });
 }

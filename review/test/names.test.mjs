@@ -12,7 +12,9 @@ const FILES = {
     <string name="save_all" tools:ignore="x">Save &amp; close\\u2026</string>
     <string name="cannot">Can\\'t play <b>this</b></string>
     <plurals name="songs"><item quantity="one">%d song</item><item quantity="other">%d songs</item></plurals>
+    <string-array name="speeds"><item>Slow</item><item>Very fast</item></string-array>
     <string name="far">Far away</string>
+    <string-array name="last"><item>The last one</item></string-array>
 </resources>`,
   'app/SavePage.kt': 'fun SavePage() { Text(stringResource(R.string.save)); val hidden = "Not A Text" }',
   'app/Shell.kt': 'fun Shell() { Text(stringResource(R.string.save_all)); SavePage() }',
@@ -51,6 +53,12 @@ describe('names between quotes', () => {
     expect(wrong('Open “📚 Library”.', 'Tap “Save and close”.')).toEqual([expect.stringMatching(/^form\.steps\[1\] has “Save and close” between quotes[\s\S]*Near it: “Save & close…”, “Save”/)]);
     for (const name of ['save', 'Sav', 'Only in a test', 'Quite another']) expect(wrong(`Tap “${name}”.`), name).toHaveLength(1);
     expect(wrongNames({ title: 'The “Magic” page' }, names)).toEqual([expect.stringContaining('form.title has “Magic”')]);
+  });
+
+  it('may be in a list of texts, which hides nothing beside it', () => {
+    expect(wrong('Choose “Slow”, “Very fast” or “The last one”.')).toEqual([]);
+    expect(names.entries).toContainEqual({ key: 'far', text: 'Far away' });
+    expect(namesNear(git, sha, ['app/Other.kt'], names, 1000)).toContain('In Other:\n- Far away');
   });
 
   it('may be one that the change takes away, but not on the way there', () => {

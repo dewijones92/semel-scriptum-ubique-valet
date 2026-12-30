@@ -4,8 +4,8 @@ import { NOT_TESTS, isTest } from './tests.mjs';
 const RESOURCES = [':(glob)**/res/values/*.xml'];
 const CODE = ['kt', 'java', 'dart', 'swift', 'html', 'js', 'mjs', 'jsx', 'ts', 'tsx', 'vue', 'svelte', 'py', 'sh'];
 const WITH_WORDS_IN_IT = ['dart', 'html', 'js', 'mjs', 'jsx', 'ts', 'tsx', 'vue', 'svelte', 'py', 'sh'];
-const KEY = '(R\\.(string|plurals)\\.|@string/)[A-Za-z0-9_]+';
-const ENTRY = /<(string|plurals)\b[^>]*?\bname="(\w+)"[^>]*>([\s\S]*?)<\/\1>/g;
+const KEY = '(R\\.(string|plurals|array)\\.|@(string|array)/)[A-Za-z0-9_]+';
+const ENTRY = /<(string-array|string|plurals)(?=\s)[^>]*?\bname="(\w+)"[^>]*>([\s\S]*?)<\/\1>/g;
 const LITERAL = /(["'`])((?:(?!\1)[^\\\n]|\\.){3,120})\1|>([^<>{}\n]{3,120})</g;
 const LIKE_A_TEXT = /^(?=.*\p{Ll})[\p{Lu}\p{Extended_Pictographic}]/u;
 const MAIN_PAGE = /^(?:destination|tab|nav)_/;
@@ -50,7 +50,7 @@ function literalsIn(content) {
 }
 
 export function namesOf(git, sha) {
-  const entries = [...everyLine(git, sha, RESOURCES).matchAll(ENTRY)].map(([, , key, inside]) => ({ key, text: asRead(withoutTags(inside)) })).filter(({ text }) => text);
+  const entries = [...everyLine(git, sha, RESOURCES).matchAll(ENTRY)].flatMap(([, , key, inside]) => inside.split('</item>').map((one) => ({ key, text: asRead(withoutTags(one)) }))).filter(({ text }) => text);
   const code = everyLine(git, sha, [...WITH_WORDS_IN_IT.map((kind) => `*.${kind}`), ...NOT_TESTS]);
   const texts = [...new Set([...entries.map(({ text }) => text), ...literalsIn(code)])];
   return { entries, texts, all: [...entries.map(({ text }) => text), asRead(code), asRead(withoutTags(code))].join('\n') };
@@ -108,14 +108,15 @@ function keysIn(git, sha, paths) {
 }
 
 export function namesNear(git, sha, changed, { entries }, most) {
-  const known = new Map(entries.map(({ key, text }) => [key, text]));
+  const known = new Map();
+  for (const { key, text } of entries) known.set(key, [...(known.get(key) ?? []), text]);
   const code = changed.filter(isCode).slice(0, MAX_CHANGED);
   const names = [...new Set(code.map(nameOf))].filter((name) => name.length > 4).slice(0, MAX_NAMES);
   const near = names.length === 0 ? [] : grep(git, '-l', '-w', '-F', ...names.flatMap((name) => ['-e', name]), sha, '--', ...CODE.map((kind) => `*.${kind}`), ...NOT_TESTS)
     .map((line) => line.slice(line.indexOf(':') + 1))
     .filter((path) => !changed.includes(path));
   const keys = keysIn(git, sha, [...code, ...near]);
-  const readIn = (path) => keys.filter((one) => one.path === path).map(({ key }) => known.get(key));
+  const readIn = (path) => keys.filter((one) => one.path === path).flatMap(({ key }) => known.get(key) ?? []);
   const written = (path) => (WITH_WORDS_IN_IT.includes(path.split('.').at(-1)) ? literalsIn(everyLine(git, sha, [`:(literal)${path}`])) : []);
   const groups = [
     ['the main pages', entries.filter(({ key }) => MAIN_PAGE.test(key)).map(({ text }) => text)],

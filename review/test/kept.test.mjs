@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { rememberEnvironment } from '../../lib/test/environment.mjs';
-import { keptCopy, placeOf } from '../kept.mjs';
+import { placeOf, tidy, withCopy } from '../kept.mjs';
 
 const REPO = 'owner/repo';
 const KEPT = new URL('../kept.mjs', import.meta.url).href;
@@ -48,8 +48,10 @@ function commit(name, text = `${name}\n`) {
 
 const pr = (sha, over) => ({ number: 7, head: { sha }, base: { ref: 'main' }, ...over });
 
+const copyOf = (one) => withCopy(REPO, one, (copy) => copy);
+
 function treeOf(sha, code = out()) {
-  keptCopy(REPO, pr(sha)).putTree(code);
+  withCopy(REPO, pr(sha), ({ putTree }) => putTree(code));
   return readdirSync(code).filter((name) => name !== '.git').sort();
 }
 
@@ -83,14 +85,14 @@ describe('the one kept copy of a repository', () => {
 
   it('sees what the base branch got meanwhile', () => {
     const first = commit('first');
-    const { start } = keptCopy(REPO, pr(first));
+    const { start } = copyOf(pr(first));
     git('switch', '--quiet', 'main');
     const later = commit('later');
     git('switch', '--quiet', 'work');
     git('merge', '--quiet', '-m', 'merge', 'main');
     const merged = git('rev-parse', 'HEAD');
     git('switch', '--quiet', 'main');
-    const after = keptCopy(REPO, pr(merged));
+    const after = copyOf(pr(merged));
     expect([start, after.start]).toEqual([git('rev-parse', 'main~1'), later]);
     expect(after.git('rev-parse', after.newest)).toBe(later);
     expect(clones()).toBe(1);
@@ -110,8 +112,8 @@ describe('the one kept copy of a repository', () => {
 
   it('gives only the commit that GitHub names, and nothing when it is not to be had', () => {
     treeOf(commit('first'));
-    expect(() => keptCopy(REPO, pr('c'.repeat(40)))).toThrow();
-    expect(() => keptCopy(REPO, pr(git('rev-parse', 'main')))).toThrow('nothing that main does not have');
+    expect(() => copyOf(pr('c'.repeat(40)))).toThrow();
+    expect(() => copyOf(pr(git('rev-parse', 'main')))).toThrow('nothing that main does not have');
     expect(clones()).toBe(1);
   });
 
@@ -119,9 +121,9 @@ describe('the one kept copy of a repository', () => {
     treeOf(commit('first'));
     next('fetch-fails', 1);
     expect(treeOf(commit('second'))).toEqual(['base', 'first', 'second']);
-    expect(said()).toContain(`the newest of ${REPO} did not come, so it is asked for once more: the line dropped`);
+    expect(said()).toContain(`git failed for ${REPO}, so it is tried once more: the line dropped`);
     next('fetch-fails', 9);
-    expect(() => keptCopy(REPO, pr(git('rev-parse', 'HEAD')))).toThrow('the line dropped');
+    expect(() => copyOf(pr(git('rev-parse', 'HEAD')))).toThrow('the line dropped');
     expect(clones()).toBe(1);
   });
 
@@ -150,14 +152,51 @@ describe('the one kept copy of a repository', () => {
     const holds = spawn('flock', [`${placeOf(REPO)}.lock`, 'sleep', '3']);
     await new Promise((resolve) => setTimeout(resolve, 1000));
     expect(treeOf(sha)).toEqual(['base', 'first']);
-    expect(said()).toContain(`another review is fetching ${REPO}, so this one waits for it`);
+    expect(said()).toContain(`another review is at work in ${placeOf(REPO)}, so this one waits for it`);
     holds.kill();
   });
+
+  it('is made anew when the contents of a file in it are damaged, which only the next step finds', () => {
+    const sha = commit('first');
+    const code = out();
+    treeOf(sha, code);
+    const blob = git('rev-parse', `${sha}:first`);
+    const kept = placeOf(REPO);
+    const packs = join(kept, 'objects/pack');
+    const contents = readdirSync(packs).filter((name) => name.endsWith('.pack')).map((name) => readFileSync(join(packs, name)));
+    rmSync(packs, { recursive: true, force: true });
+    for (const input of contents) execFileSync(realGit, ['--git-dir', kept, 'unpack-objects', '-q'], { input });
+    const loose = join(kept, 'objects', blob.slice(0, 2), blob.slice(2));
+    rmSync(loose, { force: true });
+    writeFileSync(loose, '');
+    expect(treeOf(sha)).toEqual(['base', 'first']);
+    expect(said()).toContain(`the kept copy of ${REPO} is damaged, so it is made anew`);
+    expect(clones()).toBe(2);
+  });
+
+  it('is tidied when much has piled up, and not before', () => {
+    tidy(REPO);
+    treeOf(commit('first'));
+    const kept = placeOf(REPO);
+    const set = (name, value) => execFileSync(realGit, ['--git-dir', kept, 'config', name, value]);
+    const packs = () => readdirSync(join(kept, 'objects/pack')).filter((name) => name.endsWith('.pack')).length;
+    set('fetch.unpackLimit', '1');
+    for (const name of ['second', 'third']) treeOf(commit(name));
+    const many = packs();
+    expect(many).toBeGreaterThan(1);
+    tidy(REPO);
+    expect(packs()).toBe(many);
+    set('gc.autoPackLimit', '1');
+    tidy(REPO);
+    expect(packs()).toBeLessThan(many);
+    expect(treeOf(commit('fourth'))).toEqual(['base', 'first', 'fourth', 'second', 'third']);
+    expect(clones()).toBe(1);
+  }, 30_000);
 
   it('is not begun without flock', () => {
     const sha = commit('first');
     process.env.PATH = folder;
-    expect(() => keptCopy(REPO, pr(sha))).toThrow('and flock (util-linux');
+    expect(() => copyOf(pr(sha))).toThrow('and flock (util-linux');
     expect(clones()).toBe(0);
   });
 
@@ -166,7 +205,7 @@ describe('the one kept copy of a repository', () => {
     process.env.GIT_WORK_TREE = folder;
     const code = out();
     const sha = execFileSync(realGit, ['-C', repo, 'rev-parse', 'main'], { encoding: 'utf8', env: { PATH: process.env.PATH } }).trim();
-    expect(() => keptCopy(REPO, pr(sha)).putTree(code)).toThrow('nothing that main does not have');
+    expect(() => withCopy(REPO, pr(sha), ({ putTree }) => putTree(code))).toThrow('nothing that main does not have');
     expect(existsSync(process.env.GIT_DIR)).toBe(false);
   });
 
@@ -176,7 +215,7 @@ describe('the one kept copy of a repository', () => {
     const one = (sha) =>
       new Promise((resolve, reject) => {
         const code = out();
-        const script = `const { keptCopy } = await import(${JSON.stringify(KEPT)}); keptCopy(${JSON.stringify(REPO)}, ${JSON.stringify(pr(sha))}).putTree(${JSON.stringify(code)});`;
+        const script = `const { withCopy } = await import(${JSON.stringify(KEPT)}); withCopy(${JSON.stringify(REPO)}, ${JSON.stringify(pr(sha))}, ({ putTree }) => putTree(${JSON.stringify(code)}));`;
         const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'ignore', 'pipe'] });
         let told = '';
         child.stderr.on('data', (chunk) => (told += chunk));
@@ -230,7 +269,7 @@ describe('a git that is too slow', () => {
     process.env.GIT_LIMIT_MS = '1500';
     next('fetch-slow', 9);
     const sha = commit('second');
-    expect(() => keptCopy(REPO, pr(sha))).toThrow('was not done after 1.5s and was stopped');
+    expect(() => copyOf(pr(sha))).toThrow('was not done after 1.5s and was stopped');
     expect(linesIn('fetch-slow')).toBe(7);
     expect(clones()).toBe(1);
   }, 60_000);
