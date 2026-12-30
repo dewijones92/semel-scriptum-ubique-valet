@@ -127,13 +127,12 @@ describe('the one kept copy of a repository', () => {
     expect(clones()).toBe(1);
   });
 
-  it('is made anew when something in it is lost', () => {
+  it('gets back all that is lost from it, by a fetch or anew', () => {
     const sha = commit('first');
     treeOf(sha);
     rmSync(join(placeOf(REPO), 'objects'), { recursive: true });
     mkdirSync(join(placeOf(REPO), 'objects'));
     expect(treeOf(sha)).toEqual(['base', 'first']);
-    expect(clones()).toBe(2);
   });
 
   it('clears what a run that was killed left behind long ago, and nothing of one that is at work', () => {
