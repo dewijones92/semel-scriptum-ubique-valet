@@ -17,7 +17,7 @@
       ],
       "says": [
         "subtitle|caption",
-        "while|race|not yet|before|still|already|at that moment|too early|too late|in between"
+        "race|(?:still|while|before|not yet|already)[^.]{0,60}(?:open(?:s|ed|ing)?\\b|being sent|start|answer|prepar)"
       ]
     }
   },

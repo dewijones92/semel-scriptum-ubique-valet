@@ -429,11 +429,15 @@ It gives the reviewer the same folder and the same instructions as a first revie
 ✅ caught, ❔ near (the right place or the right words but not both: look at it yourself), ❌ missed, and 🚨 a false alarm (something that would
 block a sound change), with the turns, tokens and seconds, and everything that was said. It posts nothing.
 
+- 💸 **It never starts by itself**: not for a pull request, not in CI, and on no timer. Somebody runs it by hand. All ten cases once took 299 turns,
+  4.3 million tokens in (77% of them from the cache), 75,000 out, and 17 minutes, one after the other
+  ([the first run](exam/results.md)). That is about as much as three looks at a real pull request. Name the cases that a change is about, and only those run.
 - **Run it when `review/prompt.md`, `twice.md`, `evidence.md`, the model or the effort changes**, once with the old and once with the new, and
-  show both results in that pull request. It is not for CI and not for every push, because each case costs as much as a review.
+  show both results in that pull request. When nothing changed since the last run in [`exam/results.md`](exam/results.md), that one is the old one.
 - **A model does not give the same answer twice.** One run of everything shows whether something broke. To say that a new text is
   better or worse, run the cases that it is about 3 times with each text, and all others once. Do not
   believe a difference of one.
+- **✅ caught is a program's guess** from the file and the words. Read what was found before you believe it, and make the words of a case narrower when they fit another fault.
 - A finding that is no part of the fault is not a false alarm in a change that has one: it may well be right. Read what was said.
 - The reviewer can open pages, so it could find the later repair of a public change. Nothing tells it that this is an exam. When an answer knows
   more than the change shows, do not count it.
@@ -444,7 +448,7 @@ block a sound change), with the turns, tokens and seconds, and everything that w
 
 `node weekly/main.mjs --with claude` reads the [endings](#the-ending-in-plain-words-) of everything that was merged in the last 7 days (`--days` for
 another number) in all repositories of the owner that use these rules, and makes one short page of them: the best things to try on
-top, then each project, then the small and invisible work in one line. One run of the model without tools, with the effort of an ending.
+top, then each project, then the small and invisible work in one line. One short run of the model without tools, with the effort of an ending: the first one took 19,000 tokens in and 2,400 out. Once a week is enough.
 
 🚨 **It only prints.** Some of the repositories may be private, so never post the page on GitHub or put it into a public repository. Names
 between quotes and addresses are checked as in the endings, and a line that fails is left out. What has no ending is only counted, or told when its title says plainly enough what it
