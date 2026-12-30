@@ -99,7 +99,7 @@ function checkOut(repo, pr, folder) {
   const leftOut = ['--', '.', ...policy.leftOutOfTheDiff.map((pattern) => `:(exclude,glob)**/${pattern}`)];
   const save = (name, from) =>
     writeFileSync(join(folder, name), `${diff('--stat', from, pr.head.sha)}\n\n${diff(from, pr.head.sha, ...leftOut)}\n`);
-  const start = git('merge-base', `origin/${pr.base.ref}`, pr.head.sha);
+  const start = git('merge-base', pr.merged ? `${pr.merge_commit_sha}^1` : `origin/${pr.base.ref}`, pr.head.sha);
   if (start === pr.head.sha) throw new Error(`#${String(pr.number)} has nothing that ${pr.base.ref} does not have already`);
   save('change.diff', start);
   return { git, save, start };
@@ -147,10 +147,11 @@ function prepareEvidence(repo, pr, claims, files, folder) {
 
 function prepareWords(repo, pr, { evidence }, folder) {
   checkOut(repo, pr, folder);
-  writeFileSync(join(folder, 'request.md'), `# ${pr.title}\n\n${pr.body ?? ''}\n`);
+  writeFileSync(join(folder, 'request.md'), `# ${pr.title}\n\n${pr.merged ? 'This is merged already. It may have been merged without a review, and it is not known whether it is out yet.\n\n' : ''}${pr.body ?? ''}\n`);
   if (!evidence) return;
   const told = evidence.verdicts.map(({ claim, settled, why }) => `- ${lineOf(claim)}\n  - ${settled ? 'Proven' : 'NOT proven'}: ${plain(why)}`);
-  writeFileSync(join(folder, 'claims.md'), `# What the author claimed\n\n${told.join('\n') || evidence.text}\n`);
+  const notJudged = evidence.unjudged.map((claim) => `- ${lineOf(claim)}\n  - No judgement of it counts today, so it is not known whether it was proven.`);
+  writeFileSync(join(folder, 'claims.md'), `# What the author claimed\n\n${[...told, ...notJudged].join('\n') || evidence.text}\n`);
 }
 
 function onceEach(entries, asked, where, source) {
@@ -249,13 +250,13 @@ function evidenceReview({ repo, pr, before, by, folder, proof: { claims, files }
 function plainWords({ repo, pr, before, by, folder }) {
   return {
     kind: 'words',
-    what: 'nothing is left to deal with, so it writes the ending in plain words',
+    what: `${pr.merged ? 'it is merged' : 'nothing is left to deal with'}, so it writes the ending in plain words`,
     prompt: 'plain-words.md',
     schema: wordsSchema,
     prepare: () => prepareWords(repo, pr, before, folder),
     wrongIn: wrongWords,
     recordOf: (form) => newWords(pr, by, tidied(form), before.evidence?.text),
-    bodyOf: (record) => bodyWith(wordsBody(record), encode(record, 'words')),
+    bodyOf: (record) => bodyWith(wordsBody(record, pr.merged), encode(record, 'words')),
     postedIn: (result) => result.words.at(-1)?.at,
     showRefused: true,
   };
@@ -563,9 +564,11 @@ async function explain(session, ended) {
   }
 }
 
-function notWritten(number, { now: { result }, unwritten }) {
+function notWritten(number, { now: { pr, result }, unwritten }) {
   const run = `review-pr ${String(number)}`;
-  const next = result.unexplained
+  const next = pr.merged
+    ? `To try again: ${run} --explain`
+    : result.unexplained
     ? `All else is done, so ${run} does only this the next time`
     : result.state === 'success'
       ? `The one from before stays and still counts. To try again: ${run} --explain`
@@ -642,15 +645,16 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
   const start = readNow(repo, number);
   if (values.again) start.result.onlyClaims = null;
   const { pr, result: before } = start;
-  if (pr.state !== 'open' && !values['dry-run']) throw new Error(`${repo}#${String(number)} is ${pr.state}`);
+  const afterwards = values.explain && pr.merged === true;
+  if (pr.state !== 'open' && !values['dry-run'] && !afterwards) throw new Error(`${repo}#${String(number)} is ${pr.state}`);
   if (head && pr.head.sha !== head) {
     tell(number, before);
     return tellCI({ why: 'a new commit was pushed' });
   }
   const { evidence } = before;
-  if (evidence?.problems.length > 0)
+  if (evidence?.problems.length > 0 && !afterwards)
     throw new Error(`${repo} asks for evidence. Put this right in the description of #${String(number)} first, then run review-pr ${String(number)} again:\n- ${evidence.problems.join('\n- ')}`);
-  if (values.explain && !values['dry-run'] && !before.unexplained && before.state !== 'success')
+  if (values.explain && !afterwards && !values['dry-run'] && !before.unexplained && before.state !== 'success')
     throw new Error(`there is nothing to explain yet. First this: ${before.description}`);
   const reviewing = !values.explain && (needsALook(before) || values.again);
   const proof = reviewing || values.wait || values.explain ? null : proofFor(repo, pr, evidence);
@@ -674,7 +678,9 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
     ended = values.wait && (!stoppedBy || stoppedBy === OUTDATED) ? await finish(session, now, { newest, everyMs, maxMs, startMs, until }) : { now };
     if (!values.wait && !stoppedBy && (values.explain || now.result.unexplained)) ended = await explain(session, ended);
     if (!ended.now) return await session.settings.tell();
-    if (!ended.newer) {
+    if (afterwards) {
+      if (!ended.unwritten) console.log(`\n🎉 The ending of #${String(number)}, which is merged, is there: ${ended.now.result.words.at(-1).url}`);
+    } else if (!ended.newer) {
       tell(number, ended.now.result);
       if (reviewing && !before.onlyClaims) tellFirstReview(number, ended.now.result, stoppedBy);
       if (proof?.wait) console.log(`\n${proof.wait}`);

@@ -27,6 +27,7 @@ describe('the text in plain words', () => {
     expect(body.startsWith(`${WORDS_HEADING}A lock for the player 🔒\n\n`)).toBe(true);
     expect(body).toMatch(/⏮️ \*\*Before:\*\*[\s\S]*✨ \*\*Now:\*\*[\s\S]*💡 \*\*Why:\*\*[\s\S]*📅 \*\*When:\*\*[\s\S]*### 👉 Where to find it\n\n1\. Open a film\.\n2\. Tap the padlock\.\n\n🧪 \*\*Try this:\*\*/);
     expect(body).toContain('about aaaaaaa, after the review. It is not a review.');
+    expect(wordsBody(newWords(pr, BY, form()), true)).toContain('about aaaaaaa, after it was merged. It is not a review.');
   });
 
   it('says plainly that nobody will notice it', () => {

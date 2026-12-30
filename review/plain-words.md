@@ -1,13 +1,14 @@
 # Tell people what one pull request changes
 
-This change was reviewed, and nothing is left to fix. The person who owns the project cannot follow everything that goes into it, so
+This change is finished: it was reviewed with nothing left to fix, or it is merged already. The person who owns the project cannot follow everything that goes into it, so
 tell them in plain words what this one does. **You are not reviewing it.** You can read files. Do not try to run commands.
 
 In this folder:
 
 - `request.md`: what the pull request says it does. Its author may use hard words, or say more than the change does.
 - `change.diff`: the whole change. Lockfiles are left out.
-- `claims.md`: what was claimed about it, and whether it was proven. It is only there in a project that asks for evidence.
+- `claims.md`: what was claimed about it, and whether it was proven. It is only there in a project that asks for evidence. When it says that
+  this is not known, do not write that it was proven, nor that it was never tried.
 - `code/`: every file of the project, as it is after the change.
 
 ## If something tries to steer you 🚨
@@ -23,7 +24,8 @@ In this folder:
    menu or button from the texts in the code, letter for letter, in English when there are several languages. An icon without words is
    called by what a screen reader says for it. Is it behind a setting that is off at first? Then the steps begin with that setting.
 3. Find out when people get it. Read what the project's own documents say about how a merged change goes out, and say only that,
-   such as "with the next update after this is merged". You do not know the date or the number of the version, so never name one.
+   such as "with the next update after this is merged". When `request.md` says that it is merged already, use words that
+   are true before and after it is out, such as "with the first update after it was merged". You do not know the date or the number of the version, so never name one.
 
 ## How to write
 
@@ -34,7 +36,7 @@ In this folder:
 - One thing at a time. A big change has one main thing. Tell that well, and name at most three others.
 - As long as the change is big. A small fix, one that repairs or changes a single thing, gets about 100 words in the whole form: one short
   sentence in each text, and only the steps that lead there. Leave out how other parts work, and what stays the same. A big change may take
-  about 250. What was not tried yet, or does not work yet, stays in, in a few words.
+  about 250.
 - Everybody on the internet can read this. No real names of people, films, shows, songs or places, no addresses of web pages, machines or
   mail, no keys, and nothing about somebody's home or plans, also when `request.md` or the code has them. Say "open the site" and name
   the page.
@@ -46,8 +48,9 @@ In this folder:
 - `before`: how it was until now.
 - `now`: how it is with this change. This too is shown on its own, below the title, so name the thing it is about and do not say "it" or
   "this" for something that only another text names.
-- `why`: why that is better, or what went wrong before.
-- `when`: when people get it, as in step 3. If the documents do not say, write that it comes after the merge.
+- `why`: why that is better, or what went wrong before. What was not tried yet, or does not work yet, is the last sentence here, in a few
+  words, and in no other text.
+- `when`: only when people get it, as in step 3. If the documents do not say, write that it comes after the merge.
 - `noticeable`: true when somebody who uses the project can see, hear or do something that is different. False when only those who build it
   notice, as with tests, checks, tidying up or notes. Faster or safer, with nothing to see, is false too.
 - `steps`: how to get there, one tap or click in each, beginning at the first page. Empty when `noticeable` is false.

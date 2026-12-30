@@ -2,7 +2,7 @@ import { basename } from 'node:path';
 import { formSchema, policy } from '../lib/form.mjs';
 
 const NOT_BUILT = /\.(?:md|txt|json|ya?ml|toml|properties|svg|xml|lock)$|(?:^|\/)(?:\w*Test|tests?|__tests__)\/|\.(?:test|spec)\.\w+$|Test\.\w+$/;
-const SAYS_TWICE = /\btwice\b|\bbuilt again\b|\breus|duplicat|\bcop(?:y|ies|ied)\b|\bsecond (?:version|one|implementation)\b|\bsame (?:job|thing)\b|\balready (?:exists|there)\b/i;
+const SAYS_TWICE = /\btwice\b|\bbuilt again\b|\breus|duplicat|\bcop(?:y|ies|ied)\b|\bsecond (?:version|implementation)\b|\bsame job\b|\balready exists\b/i;
 const NEAR = 10;
 const { findings: listed } = formSchema.properties;
 const MARK = '♻️ ';
