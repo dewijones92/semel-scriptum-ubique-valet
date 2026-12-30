@@ -50,7 +50,7 @@ whole change again after every look that found something critical or major, and 
 
 - At most 5 looks (`firstReview.maxLooks` in [`policy.json`](policy.json)). When even the last one found something serious, it says so.
 - Each look is posted at once, as a round of its own. If the command is stopped halfway, nothing is lost: run it again and it goes on.
-  It also stops when `review-pr` itself gets a new version meanwhile, because an old copy does not count.
+  When `review-pr` itself gets a new version meanwhile, that one does the next look and goes on.
 - Wait for the end before you fix and push. A push ends the first review, and later reviews look once, at what changed.
 
 ### A merge of the base branch keeps the review 🔀

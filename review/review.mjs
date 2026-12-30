@@ -508,7 +508,7 @@ function openSession({ repo, number, sha, family, tool, dryRun }) {
   return { repo, number, sha, tool, dryRun, settings, look, close };
 }
 
-async function reviewCode({ repo, number, dryRun, look }, start) {
+async function reviewCode({ repo, number, sha, tool, dryRun, look }, start, { newest, until }) {
   const { rounds, firstReview } = start.result;
   if (!dryRun && (rounds.length === 0 || firstReview?.goesOn))
     log(`a first review looks again until a look finds nothing serious, at most ${String(policy.firstReview.maxLooks)} times. Each look is posted at once. If this is stopped halfway, run it again and it goes on`);
@@ -516,6 +516,8 @@ async function reviewCode({ repo, number, dryRun, look }, start) {
   let stoppedBy = null;
   while (now && !stoppedBy && now.result.firstReview?.goesOn) {
     log(`look ${String(now.result.firstReview.looks)} of the first review found something serious, so it looks again`);
+    const newer = newerCopy(tool, newest);
+    if (newer) return { now, stoppedBy, newer: { ...newer, head: sha, until } };
     const { looks } = now.result.firstReview;
     try {
       now = await look(now);
@@ -628,7 +630,9 @@ async function finish(session, start, { newest, everyMs, maxMs, startMs, until }
     if (newer) return goesOn(now, newer);
     if (proof) return explained({ now: await session.look(now, { proof }), ...ci, why: proof.wait });
     log('the claims were edited meanwhile, so it looks at those first');
-    ({ now } = await reviewCode(session, now));
+    const looked = await reviewCode(session, now, { newest, until: limits.until });
+    if (looked.newer) return looked;
+    ({ now } = looked);
   }
 }
 
@@ -698,10 +702,10 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
   const session = openSession({ repo, number, sha: pr.head.sha, family, tool, dryRun: values['dry-run'] });
   let ended = {};
   try {
-    const { now, stoppedBy } = reviewing ? await reviewCode(session, start) : { now: proof?.files ? await session.look(start, { proof }) : start, stoppedBy: null };
+    const { now, stoppedBy, newer } = reviewing ? await reviewCode(session, start, { newest, until }) : { now: proof?.files ? await session.look(start, { proof }) : start, stoppedBy: null };
     if (!now) return await session.settings.tell();
-    ended = values.wait && (!stoppedBy || stoppedBy === OUTDATED) ? await finish(session, now, { newest, everyMs, maxMs, startMs, until }) : { now };
-    if (!values.wait && !stoppedBy && (values.explain || now.result.unexplained)) ended = await explain(session, ended);
+    ended = values.wait && !newer && (!stoppedBy || stoppedBy === OUTDATED) ? await finish(session, now, { newest, everyMs, maxMs, startMs, until }) : { now, newer };
+    if (!values.wait && !stoppedBy && !newer && (values.explain || now.result.unexplained)) ended = await explain(session, ended);
     if (!ended.now) return await session.settings.tell();
     if (afterwards) {
       if (!ended.unwritten) console.log(`\n🎉 The ending of #${String(number)}, which is merged, is there: ${ended.now.result.words.at(-1).url}`);
