@@ -263,7 +263,8 @@ describe('a merge of the base branch', () => {
   it('is looked at when somebody asks for it, as a change and not as the same commit', async () => {
     await reviewPr('--wait');
     takeInMain();
-    await reviewPr('--again');
+    const { sha } = world.pr.head;
+    expect(await reviewPr('--again')).toContain(`1 claim not judged for ${sha.slice(0, 7)} yet`);
     expect(asked().at(-1)).toMatchObject({ change: true, again: false });
     expect(asked()).toHaveLength(3);
   });

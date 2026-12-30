@@ -48,9 +48,8 @@ function firstRead(repo, number, headInEvent) {
   }
 }
 
-function withGitOfItsOwn(repo, pr, use) {
+function withGitOfItsOwn(repo, pr, until, use) {
   const folder = mkdtempSync(join(tmpdir(), 'ai-review-git-'));
-  const until = Date.now() + GIT_LIMIT_MS;
   const git = (...args) => sh('git', ['--git-dir', folder, ...args], folder, { env: BY_ITSELF, seconds: String(Math.max(1, (until - Date.now()) / 1000)) });
   try {
     git('init', '--quiet', '--bare');
@@ -70,8 +69,9 @@ function withGitOfItsOwn(repo, pr, use) {
 function settledRead(repo, number) {
   const seen = ({ head, base, state, body }, onHead, evidence) =>
     JSON.stringify([head.sha, base.ref, state, evidence && body, onHead.map((other) => [other.number, other.state, other.head.sha]).sort()]);
+  const until = Date.now() + GIT_LIMIT_MS;
   for (let attempt = 1; attempt <= TRIES; attempt++) {
-    const read = withCarried(readPullRequest(repo, number), (pr, use) => withGitOfItsOwn(repo, pr, use), log);
+    const read = withCarried(readPullRequest(repo, number), (pr, use) => withGitOfItsOwn(repo, pr, until, use), log);
     const result = judge(read);
     const now = get(`repos/${repo}/pulls/${String(number)}`);
     if (seen(read.pr, read.onHead, read.evidence) === seen(now, sharingHead(repo, now.head.sha), read.evidence)) return { read, result };

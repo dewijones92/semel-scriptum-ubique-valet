@@ -74,11 +74,14 @@ export function changeIn(git, from, to) {
 
 const gitOf = (kept) => gitIn(undefined, { before: ['--git-dir', kept] });
 
+const IF_FREE = ['--nonblock', '--conflict-exit-code', TAKEN];
+const underTheLock = (kept, ...how) => ['--no-fork', ...how, `${kept}.lock`, 'git', '--git-dir', kept];
+
 function aloneIn(kept, settings) {
-  const locked = (...how) => gitIn(undefined, { command: 'flock', before: ['--no-fork', ...how, `${kept}.lock`, 'git', '--git-dir', kept, ...settings] });
+  const locked = (...how) => gitIn(undefined, { command: 'flock', before: [...underTheLock(kept, ...how), ...settings] });
   return (...args) => {
     try {
-      return locked('--nonblock', '--conflict-exit-code', TAKEN)(...args);
+      return locked(...IF_FREE)(...args);
     } catch (error) {
       if (String(error.status) !== TAKEN) throw error;
       log(`another review is at work in ${kept}, so this one waits for it`);
@@ -137,7 +140,7 @@ export function tidy(repo) {
   try {
     clearWhatWasLeft(dirname(kept));
     log(`tidies the kept copy of ${repo}, if it needs it`);
-    sh('flock', ['--no-fork', '--nonblock', '--conflict-exit-code', TAKEN, `${kept}.lock`, 'git', '--git-dir', kept, '-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet']);
+    sh('flock', [...underTheLock(kept, ...IF_FREE), '-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet']);
   } catch (error) {
     if (String(error.status) === TAKEN) log('another review is at work in it, so it is tidied another time');
     else log(`the kept copy of ${repo} could not be tidied, which does no harm: ${reasonOf(error)}`);

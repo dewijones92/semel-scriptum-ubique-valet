@@ -64,11 +64,12 @@ The gate proves it with git each time, and no AI. All of this has to be true for
 - It is a merge of exactly two: first the branch itself, then a commit that the base branch once pointed to. A commit from inside another branch
   does not count, even when that branch is merged by now.
 - Git's own merge gives exactly the same files. By hand somebody may only put right a plain Markdown file under `docs/` in which git itself had a
-  clash, and never a `CLAUDE.md` or `AGENTS.md`. The limits are in `mergesOfTheBase` in [`policy.json`](policy.json).
+  clash, and never one that tells agents what to do: a `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`, or anything whose name or folder begins with a dot. The limits are in `mergesOfTheBase` in [`policy.json`](policy.json).
 - The settings for merging in the repository (`.gitattributes`) do not count, because the change itself could have brought them.
 
 When anything else is different, or git fails, the push needs a review. What this cannot see: a merge without a clash in which the base branch
 changed the meaning of something that this change uses. CI has to find that. To have it looked at all the same: `review-pr 12 --again`.
+That is a new review, of the new commit. So the claims are judged and the ending is written once more, for that commit.
 When the gate could not reach the repository, `gh workflow run ai-review.yml -f pr=12` makes it look again.
 
 ### Things that are built twice ♻️
@@ -95,7 +96,7 @@ Changes come faster than a person can follow. So the last thing every pull reque
 - **Help it to know the way.** A project can have a file `.github/plain-words.md` on its default branch, of at most a page: which main pages
   there are, how to get to the settings, and when a merged change reaches people. Without it, the ending says that it comes after the merge.
 - It is not a review. It settles no finding and hides none, and nothing in it is read as an answer.
-- It counts for one commit and one base branch. A push needs a new one. It is posted as a new comment, so that it is always the last one, and only
+- It counts for one commit and one base branch. A push needs a new one, but for [a merge of the base branch](#a-merge-of-the-base-branch-keeps-the-review-). It is posted as a new comment, so that it is always the last one, and only
   then the older one is taken away. A comment that `review-pr` did not write is never touched. Other words in the description do not
   matter. If the comment is deleted, the next run posts a new one.
 - **Not good enough?** `review-pr 12 --explain` writes it again.
@@ -159,12 +160,13 @@ again. One that makes none leaves the older file counting, and is normally red i
 **4. Block.** A claim that is not proven always blocks, and no comment can settle it. Fix the code or the test and push, or run
 the CI job again: `review-pr` judges the new file. Or correct the claim.
 
-The review and the judgement count only for the commit, the base branch and the claims they saw. Other words in the description
+The review and the judgement count only for the commit, the base branch and the claims they saw, but for [a merge of the base branch](#a-merge-of-the-base-branch-keeps-the-review-). Other words in the description
 can change freely.
 
 **A proven claim stays proven.** Each claim keeps the newest verdict on exactly its own line: id, kind, test and words. So after
 you correct one claim, only that one is judged again. A claim is also judged again when a job that made one of its files ran again
 and made evidence, because a pass can become a failure. When there is no file for the claim in it, the claim is not proven any more.
+A claim that was proven before a merge of the base branch is not judged again from the files of the newer commit.
 The posted table shows what was judged this time, and says how many were proven before.
 
 **When only the claims changed, only the claims are looked at.** The commit is the same and its code was reviewed, so the next round
