@@ -26,11 +26,10 @@ const limitInSeconds = () => Number(process.env['GIT_LIMIT_MS'] ?? LIMIT_MS) / 1
 
 class Late extends Error {}
 
-export function sh(command, args, cwd) {
+export function sh(command, args, cwd, { env: more = {}, seconds = String(limitInSeconds()) } = {}) {
   const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...env } = process.env;
-  const seconds = String(limitInSeconds());
   try {
-    return execFileSync('sh', ['-c', STOPS_ON_A_SIGNAL, 'sh', seconds, command, ...args], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, GIT_TERMINAL_PROMPT: '0' } }).trim();
+    return execFileSync('sh', ['-c', STOPS_ON_A_SIGNAL, 'sh', seconds, command, ...args], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, ...more, GIT_TERMINAL_PROMPT: '0' } }).trim();
   } catch (error) {
     if (TIMED_OUT.includes(error.status) || error.signal === 'SIGKILL') throw new Late(`${command} was not done after ${seconds}s and was stopped`);
     if (error.status === STOPPED) throw new Error(`${command} was stopped`);
@@ -54,6 +53,6 @@ export function onceMoreWhenLate(what, work) {
   }
 }
 
-export function gitIn(folder, { command = 'git', before = [] } = {}) {
-  return (...args) => onceMoreWhenLate(`git ${args.find((arg) => /^[a-z][a-z-]*$/.test(arg))}`, () => sh(command, [...before, ...args], folder));
+export function gitIn(folder, { command = 'git', before = [], env } = {}) {
+  return (...args) => onceMoreWhenLate(`git ${args.find((arg) => /^[a-z][a-z-]*$/.test(arg))}`, () => sh(command, [...before, ...args], folder, { env }));
 }

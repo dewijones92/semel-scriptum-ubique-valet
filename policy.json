@@ -8,6 +8,11 @@
   "otherLevelsBlockUntilRound": 1,
   "otherLevelsBlockBesideOnesThatAlwaysBlock": true,
   "firstReview": { "maxLooks": 5 },
+  "mergesOfTheBase": {
+    "maxSteps": 20,
+    "byHandAfterAClash": "^docs/[A-Za-z0-9_ ./-]+\\.md$",
+    "neverByHand": "(^|/)(claude|agents)\\.md$"
+  },
   "twice": { "fromAddedLines": 40, "maxFindings": 5 },
   "wait": { "maxMinutes": 120, "startMinutes": 10, "everySeconds": 60 },
   "reviewers": {

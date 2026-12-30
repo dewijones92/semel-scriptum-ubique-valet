@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { BY_ITSELF } from '../lib/carried.mjs';
 import { policy } from '../lib/form.mjs';
 import { short } from '../lib/judge.mjs';
 import { gitIn, onceMoreWhenLate, reasonOf, sh, wasLate } from './git.mjs';
@@ -95,6 +96,10 @@ function openCopy(repo, pr, kept) {
   const start = git('merge-base', pr.merged ? `${pr.merge_commit_sha}^1` : `${BASE}${pr.base.ref}`, pr.head.sha);
   if (start === pr.head.sha) throw new Error(`#${String(pr.number)} has nothing that ${pr.base.ref} does not have already`);
   return { git, fetch, start, newest: DEFAULT, putTree: (code) => putTree({ alone, code, sha: pr.head.sha }) };
+}
+
+export function withGitAlone(repo, pr, use) {
+  return withCopy(repo, pr, () => use(gitIn(undefined, { before: ['--git-dir', placeOf(repo)], env: BY_ITSELF }), `${BASE}${pr.base.ref}`));
 }
 
 const failedInGit = (error) => typeof error.status === 'number';

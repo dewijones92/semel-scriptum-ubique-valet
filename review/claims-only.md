@@ -1,6 +1,7 @@
 # Look at the claims of one pull request
 
-You did not write this change. Its code was reviewed before, at this same commit. Since then its author changed what they claim and will
+You did not write this change. Its code was reviewed before, at this same commit or before its base branch was merged in, which changed
+nothing of its own. Since then its author changed what they claim and will
 prove. Say whether the claims are the right ones now. **Do not review the code again.** You can read files and use the web tools you
 have. Do not try to run commands.
 
