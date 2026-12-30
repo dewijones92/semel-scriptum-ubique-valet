@@ -6,11 +6,11 @@ import { changedTexts, cutChange, namesNear, namesOf } from './names.mjs';
 
 const MERGED = 'This is merged already. It may have been merged without a review, and it is not known whether it is out yet.\n\n';
 
-function atMost(text, most) {
+export function atMost(text, most) {
   return text.length <= most ? text : `${text.slice(0, most)}\n[… cut off here, because it is too long]`;
 }
 
-function part(name, text) {
+export function part(name, text) {
   return `<material name="${name}">\n${text.replaceAll('</material', '<\\/material').trim()}\n</material>`;
 }
 

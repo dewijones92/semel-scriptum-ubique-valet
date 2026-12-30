@@ -11,16 +11,18 @@ const REFUSED = [
   [/(?<!\w)#\d{2,}/, 'the number of an issue. Say what it is about'],
 ];
 
+export function refusedIn(name, text) {
+  return REFUSED.flatMap(([pattern, what]) => {
+    const found = pattern.exec(text)?.[0];
+    return found ? [`form.${name} has "${found}", which looks like ${what}`] : [];
+  });
+}
+
 export function wrongWords(form) {
   const texts = Object.entries(form).flatMap(([name, value]) =>
     typeof value === 'string' ? [[name, value]] : Array.isArray(value) ? value.map((step, index) => [`${name}[${String(index)}]`, step]) : [],
   );
-  const refused = texts.flatMap(([name, text]) =>
-    REFUSED.flatMap(([pattern, what]) => {
-      const found = pattern.exec(text)?.[0];
-      return found ? [`form.${name} has "${found}", which looks like ${what}`] : [];
-    }),
-  );
+  const refused = texts.flatMap(([name, text]) => refusedIn(name, text));
   const { noticeable, steps, tryThis } = form;
   if (noticeable && (steps.length === 0 || tryThis.trim() === '')) refused.push('form.noticeable is true, so give the steps and one thing to try');
   if (!noticeable && (steps.length > 0 || tryThis.trim() !== '')) refused.push('form.noticeable is false, so leave steps and tryThis empty');

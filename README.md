@@ -440,6 +440,16 @@ block a sound change), with the turns, tokens and seconds, and everything that w
 - A new case needs a public commit on the default branch, a sentence on what is wrong, and no private word: nothing from a report, only
   the change that brought the fault.
 
+## One page about the week 🗓️
+
+`node weekly/main.mjs --with claude` reads the [endings](#the-ending-in-plain-words-) of everything that was merged in the last 7 days (`--days` for
+another number) in all repositories of the owner that use these rules, and makes one short page of them: the best things to try on
+top, then each project, then the small and invisible work in one line. One run of the model without tools, with the effort of an ending.
+
+🚨 **It only prints.** Some of the repositories may be private, so never post the page on GitHub or put it into a public repository. Names
+between quotes and addresses are checked as in the endings, and a line that fails is left out. What has no ending is only counted, or told when its title says plainly enough what it
+is. When the model cannot be asked, the titles stand there instead.
+
 ## Checks
 
 `npm ci && npm test`.

@@ -15,6 +15,7 @@ The rules shared by several repositories. First read [how we work](working-rules
 - **`settings/` only reads.** It never changes a setting, and what it could not read is ❓, never ✅.
 - **A change to a prompt in `review/`, or to the model or effort of a reviewer, shows the result of [the exam](README.md#the-exam-does-the-reviewer-still-find-what-it-should-)
   before and after** in its pull request.
+- **`weekly/` only prints.** What it tells may come from private repositories.
 - Emojis are welcome everywhere, commits and pull requests included.
 
 Tests: `npm ci && npm test`.
