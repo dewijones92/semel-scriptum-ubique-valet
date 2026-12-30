@@ -3,7 +3,7 @@ import { plain, short } from '../lib/judge.mjs';
 
 const NUMBER = '(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)';
 const REFUSED = [
-  [/https?:\/\/\S+|\bwww\.\S+|\b[a-z0-9][a-z0-9.-]*\.(?:com|org|net|io|dev|app|uk|local|lan|home|internal|arpa)\b(?!\w)/i, 'a web address. Say "open the site" and name the page'],
+  [/https?:\/\/\S+|\bwww\.\S+|\b[a-z0-9][a-z0-9.-]*\.(?:com|org|net|io|dev|app|uk|eu|de|nl|fr|me|tv|co|xyz|info|cloud|site|online|page|link|local|lan|home|internal|arpa)\b(?!\w)/i, 'a web address. Say "open the site" and name the page'],
   [/[^\s@]+@[^\s@]+\.[a-z]{2,}/i, 'a mail address. Leave it out'],
   [new RegExp(`(?<![\\d.])(?:[1-9]\\d|1\\d\\d|2[0-4]\\d|25[0-5])(?:\\.${NUMBER}){3}(?![\\d.]*\\d)`), 'the address of a machine. Say what the machine is'],
   [/\b(?:[0-9a-f]{1,4}:){4,}[0-9a-f:]*|\b[0-9a-f]{1,4}::[0-9a-f]+/i, 'the address of a machine. Say what the machine is'],

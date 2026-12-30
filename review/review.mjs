@@ -95,7 +95,7 @@ function checkOut(repo, pr, folder) {
   const git = (...args) => sh('git', args, code);
   git('fetch', '--quiet', 'origin', `refs/pull/${String(pr.number)}/head`);
   git('checkout', '--quiet', '--detach', pr.head.sha);
-  const diff = (...args) => git('diff', '--no-color', '--no-ext-diff', '--no-textconv', ...args);
+  const diff = (...args) => git('-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', ...args);
   const leftOut = ['--', '.', ...policy.leftOutOfTheDiff.map((pattern) => `:(exclude,glob)**/${pattern}`)];
   const save = (name, from) =>
     writeFileSync(join(folder, name), `${diff('--stat', from, pr.head.sha)}\n\n${diff(from, pr.head.sha, ...leftOut)}\n`);
@@ -306,7 +306,7 @@ async function fillInWithTwice(job, family, folder) {
   }
   const form = bothLooks(record.form, twice);
   log(`things built twice: ${String(twice.findings.length)} found, ${String(form.findings.length - record.form.findings.length)} of them not in the other look`);
-  const both = job.recordOf(withNote(form, twice.findings.length > 0 ? 'It was also searched for things that are built twice.' : 'Nothing in it is built twice, as far as a search of the project shows.'));
+  const both = job.recordOf(withNote(form, twice.findings.length > 0 ? 'A separate search for things that are built twice was done too.' : 'A separate search for things that are built twice found nothing more.'));
   if (encode(both).length <= MAX_FORM) return both;
   log('with those the form is too long to post, so they are left out');
   return record;
@@ -563,6 +563,16 @@ async function explain(session, ended) {
   }
 }
 
+function notWritten(number, { now: { result }, unwritten }) {
+  const run = `review-pr ${String(number)}`;
+  const next = result.unexplained
+    ? `All else is done, so ${run} does only this the next time`
+    : result.state === 'success'
+      ? `The one from before stays and still counts. To try again: ${run} --explain`
+      : `Now this comes first: ${result.description}`;
+  return `the ending in plain words was not written: ${unwritten}. ${next}`;
+}
+
 async function finish(session, start, { newest, everyMs, maxMs, startMs, until }) {
   const began = Date.now();
   const limits = { until: until ?? began + maxMs, startBy: began + startMs, everyMs };
@@ -671,7 +681,7 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
       tellCI(ended);
       await session.settings.tell();
     }
-    if (ended.unwritten) throw new Error(`the ending in plain words is not there: ${ended.unwritten}. All else is done, so review-pr ${String(number)} does only this the next time`);
+    if (ended.unwritten) throw new Error(notWritten(number, ended));
   } finally {
     session.close();
   }

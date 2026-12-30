@@ -59,6 +59,8 @@ describe('what may not be in it', () => {
     const cases = [
       ['Go to https://a.example/x now', 'form.now has "https://a.example/x"', 'open the site'],
       ['Open films.example.com now', '"films.example.com"', 'open the site'],
+      ['Open films.example.nl now', '"films.example.nl"', 'open the site'],
+      ['Go to player.example.me.', '"player.example.me"', 'open the site'],
       ['It is on box.local now', '"box.local"', 'open the site'],
       ['Ask me@example.org now', '"me@example.org"', 'mail address'],
       ['It runs on 192.168.1.5 now', '"192.168.1.5"', 'the machine'],

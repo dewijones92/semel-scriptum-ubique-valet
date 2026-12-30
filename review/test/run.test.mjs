@@ -522,14 +522,21 @@ describe('the look for things that are built twice', () => {
     expect(told).toMatch(/r1#1 \(medium\) b\.mjs:2: ♻️ The counting exists twice[\s\S]*`a\.txt:1`[\s\S]*r1#2 \(low\)/);
     expect(asked()).toHaveLength(2);
     expect(askedForTwice()).toHaveLength(1);
-    expect(reviews()[0].body).toContain('searched for things that are built twice');
+    expect(reviews()[0].body).toContain('A separate search for things that are built twice was done too.');
     await reviewPr('--again');
     expect(askedForTwice()).toHaveLength(1);
   }, 30_000);
 
   it('says that it found nothing', async () => {
     expect(await reviewPr()).toContain('✅ Nothing left');
-    expect(reviews()[0].body).toContain('Nothing in it is built twice');
+    expect(reviews()[0].body).toContain('A separate search for things that are built twice found nothing more.');
+  }, 30_000);
+
+  it('does not say that nothing is built twice when the other look may have found that', async () => {
+    save({ looks: [['minor']], twice: [] });
+    expect(await reviewPr()).toContain('r1#1 (low)');
+    expect(reviews()[0].body).toContain('found nothing more.');
+    expect(reviews()[0].body).not.toMatch(/nothing[^.]* is built twice/i);
   }, 30_000);
 
   it('never stops the review when it fails or names a place that is not there', async () => {
@@ -618,13 +625,16 @@ describe('the ending in plain words', () => {
     expect(comments()).toHaveLength(1);
     expect(comments()[0].body).toContain('Better words');
     expect(asked()).toHaveLength(1);
+    save({ words: [{ fails: true }, { fails: true }] });
+    await expect(reviewPr('--explain')).rejects.toThrow('The one from before stays and still counts. To try again: review-pr 7 --explain');
+    expect(comments()[0].body).toContain('Better words');
     await expect(reviewPr('--explain', '--wait')).rejects.toThrow('usage');
     await expect(reviewPr('--explain', '--again')).rejects.toThrow('usage');
   }, 30_000);
 
   it('keeps the review when it fails twice, says so, and the next run does only this', async () => {
     save({ words: [{ fails: true }, { fails: true }] });
-    await expect(reviewPr()).rejects.toThrow('the ending in plain words is not there: no usable review');
+    await expect(reviewPr()).rejects.toThrow('the ending in plain words was not written: no usable review');
     expect(said.join('\n')).toContain(NONE);
     expect(reviews()).toHaveLength(1);
     expect(comments()).toEqual([]);
@@ -638,14 +648,14 @@ describe('the ending in plain words', () => {
     expect(await reviewPr()).toContain('✅');
     expect(askedForWords()[1].prompt).toContain('form.now has "http://192.168.1.5", which looks like a web address');
     save({ comments: [], words: Array(2).fill({ form: { why: 'Ask me@example.org about it.' } }) });
-    await expect(reviewPr()).rejects.toThrow('the ending in plain words is not there');
+    await expect(reviewPr()).rejects.toThrow('the ending in plain words was not written');
     expect(said.join('\n')).toMatch(/This was refused, and is not posted:[\s\S]*Ask me@example\.org about it\.[\s\S]*Why:\n- form\.why has/);
     expect(comments()).toEqual([]);
   }, 30_000);
 
   it('says so when it cannot be posted, and keeps the rest', async () => {
     save({ commentsRefused: true });
-    await expect(reviewPr()).rejects.toThrow(/plain words is not there: gh api[\s\S]*does only this the next time/);
+    await expect(reviewPr()).rejects.toThrow(/plain words was not written: gh api[\s\S]*does only this the next time/);
     expect(said.join('\n')).toContain(NONE);
     save({ commentsRefused: false });
     expect(await reviewPr()).toContain('✅');
@@ -654,8 +664,7 @@ describe('the ending in plain words', () => {
 
   it('is not posted when a push came meanwhile, and not twice when two runs write it', async () => {
     save({ words: [{ meanwhile: { pr: { ...world.pr, head: { ...world.pr.head, sha: 'b'.repeat(40) } } } }] });
-    await expect(reviewPr()).rejects.toThrow('a new commit was pushed');
-    expect(said.join('\n')).toContain('No review of bbbbbbb yet');
+    await expect(reviewPr()).rejects.toThrow(/a new commit was pushed[\s\S]*Now this comes first: ❌ No review of bbbbbbb yet/);
     expect(comments()).toEqual([]);
     save({ pr: world.pr });
     await reviewPr();

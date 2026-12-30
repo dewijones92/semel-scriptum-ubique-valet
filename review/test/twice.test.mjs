@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formSchema, problems, twiceSchema } from '../../lib/form.mjs';
-import { addedLines, bothLooks, withNote, wrongTwice } from '../twice.mjs';
+import { addedLines, bothLooks, filesIn, withNote, wrongTwice } from '../twice.mjs';
 
 const finding = (over) => ({ severity: 'minor', file: 'src/NewList.kt', line: 3, title: 'Fails on an empty list', why: 'Given an empty list it divides by zero.', fix: 'Return early.', ...over });
 const twice = (over) => ({ severity: 'major', file: 'src/NewList.kt', line: 7, existing: { file: 'src/OldList.kt', line: 9 }, title: 'The list with grips exists twice', why: 'A fix to the grip would be forgotten in one.', fix: 'Use OldList.', ...over });
@@ -14,6 +14,14 @@ describe('how much a change adds', () => {
       expect(addedLines(DIFF.replaceAll('src/NewList.kt', file)), file).toBe(0);
     for (const file of ['src/latest/A.kt', 'src/contest.mjs', 'web/page.css']) expect(addedLines(DIFF.replaceAll('src/NewList.kt', file)), file).toBe(2);
   });
+});
+
+it('reads a name with a space, after which git writes a tab', () => {
+  const spaced = DIFF.replace('+++ b/src/NewList.kt', '+++ b/src/New List.kt\t');
+  expect(filesIn(spaced)).toEqual(['src/New List.kt']);
+  expect(addedLines(spaced)).toBe(2);
+  expect(addedLines(DIFF.replace('+++ b/src/NewList.kt', '+++ b/docs/my notes.md\t'))).toBe(0);
+  expect(addedLines(DIFF.replace('+++ b/src/NewList.kt', '+++ /dev/null'))).toBe(0);
 });
 
 describe('a finding of the look for things built twice', () => {
@@ -43,15 +51,17 @@ describe('a finding of the look for things built twice', () => {
   it('appears once when the other look has it too', () => {
     const same = [
       finding({ title: 'NewList is a second copy of the list', fix: 'Use OldList.kt for it.' }),
-      finding({ file: 'src/OldList.kt', title: 'NewList does the same job' }),
+      finding({ file: 'src/OldList.kt', title: 'This is copied in src/NewList.kt' }),
     ];
-    for (const one of same) expect(bothLooks(form(one), { findings: [twice()] }).findings).toEqual([one]);
+    for (const one of same) expect(bothLooks(form(one), { findings: [twice()] }).findings).toEqual([{ ...one, severity: 'major' }]);
+    const worse = { ...same[0], severity: 'critical' };
+    expect(bothLooks(form(worse), { findings: [twice()] }).findings).toEqual([worse]);
     const inOneFile = twice({ existing: { file: 'src/NewList.kt', line: 90 } });
     expect(bothLooks(form(finding({ line: 88, why: 'It is a copy of the one above.' })), { findings: [inOneFile] }).findings).toHaveLength(1);
   });
 
   it('is kept beside a different fault in the same file', () => {
-    const others = [finding(), finding({ why: 'Given the rows of OldList it divides by zero.' }), finding({ title: 'It copies the wrong row' }), finding({ file: 'src/Third.kt', title: 'A second copy of OldList and NewList' })];
+    const others = [finding({ title: 'After a timeout the row of OldList is posted again' }), finding({ title: 'It makes a copy, and MyOldList.kt never closes it' }), finding(), finding({ why: 'Given the rows of OldList it divides by zero.' }), finding({ title: 'It copies the wrong row' }), finding({ file: 'src/Third.kt', title: 'A second copy of OldList and NewList' })];
     for (const one of others) expect(bothLooks(form(one), { findings: [twice()] }).findings).toHaveLength(2);
   });
 

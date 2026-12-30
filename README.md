@@ -19,8 +19,8 @@ repository that uses it follows on its next pull request.
 
 1. You push. The status says `❌ No review of abc1234 yet. Run: review-pr 12`.
 2. Run that. Claude's work is reviewed by Opus 5.6 and Gemini's by Neon, both at medium effort. One look takes a few minutes and
-   stops itself after 8. The first review of a pull request takes several looks (see below), so run that one in the background.
-   A later one needs 10 minutes at most. It prints what blocks.
+   stops itself after 8. The first review of a pull request takes several looks (see below), and the ending comes after the last
+   one, so run it in the background. It prints what blocks.
 3. Check each finding against the code. Fix it and push, or say why not (see below). A push needs a new review, which also
    says whether the earlier findings are now settled.
 4. Where evidence is switched on, run the same command once more when CI is done. It judges the claims (see below).
@@ -75,8 +75,8 @@ Changes come faster than a person can follow. So the last thing every pull reque
   not matter. If the comment is deleted, the next run posts a new one.
 - **Not good enough?** `review-pr 12 --explain` writes it again.
 - When people will notice nothing, it says that in place of the steps.
-- Everybody can read it, so web addresses, mail addresses, addresses of machines and numbers of findings are refused. After two refusals
-  the command shows the text and the reason, and posts nothing. Run it again.
+- Everybody can read it, so the usual web addresses, mail addresses, addresses of machines and numbers of findings are refused. After two
+  refusals the command shows the text and the reason, and posts nothing. Run it again.
 - When it cannot be written or posted, the review stays, the command ends with an error, and the next run does only this.
 - The bots in `exemptBots` need none.
 
