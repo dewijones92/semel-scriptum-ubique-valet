@@ -147,10 +147,11 @@ function prepareEvidence(repo, pr, claims, files, folder) {
 
 function prepareWords(repo, pr, { evidence }, folder) {
   checkOut(repo, pr, folder);
-  writeFileSync(join(folder, 'request.md'), `# ${pr.title}\n\n${pr.merged ? 'This is merged already, and people have it.\n\n' : ''}${pr.body ?? ''}\n`);
+  writeFileSync(join(folder, 'request.md'), `# ${pr.title}\n\n${pr.merged ? 'This is merged already. It may have been merged without a review, and it is not known whether it is out yet.\n\n' : ''}${pr.body ?? ''}\n`);
   if (!evidence) return;
   const told = evidence.verdicts.map(({ claim, settled, why }) => `- ${lineOf(claim)}\n  - ${settled ? 'Proven' : 'NOT proven'}: ${plain(why)}`);
-  writeFileSync(join(folder, 'claims.md'), `# What the author claimed\n\n${told.join('\n') || evidence.text}\n`);
+  const notJudged = evidence.unjudged.map((claim) => `- ${lineOf(claim)}\n  - NOT proven: nobody judged it.`);
+  writeFileSync(join(folder, 'claims.md'), `# What the author claimed\n\n${[...told, ...notJudged].join('\n') || evidence.text}\n`);
 }
 
 function onceEach(entries, asked, where, source) {

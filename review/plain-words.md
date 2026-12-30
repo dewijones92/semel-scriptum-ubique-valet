@@ -1,6 +1,6 @@
 # Tell people what one pull request changes
 
-This change was reviewed, and nothing is left to fix. The person who owns the project cannot follow everything that goes into it, so
+This change is finished: it was reviewed with nothing left to fix, or it is merged already. The person who owns the project cannot follow everything that goes into it, so
 tell them in plain words what this one does. **You are not reviewing it.** You can read files. Do not try to run commands.
 
 In this folder:
@@ -23,8 +23,8 @@ In this folder:
    menu or button from the texts in the code, letter for letter, in English when there are several languages. An icon without words is
    called by what a screen reader says for it. Is it behind a setting that is off at first? Then the steps begin with that setting.
 3. Find out when people get it. Read what the project's own documents say about how a merged change goes out, and say only that,
-   such as "with the next update after this is merged". When `request.md` says that it is merged already, say that it came with the update
-   after that. You do not know the date or the number of the version, so never name one.
+   such as "with the next update after this is merged". When `request.md` says that it is merged already, use words that
+   are true before and after it is out, such as "with the first update after it was merged". You do not know the date or the number of the version, so never name one.
 
 ## How to write
 

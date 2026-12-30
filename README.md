@@ -83,7 +83,8 @@ Changes come faster than a person can follow. So the last thing every pull reque
 - The bots in `exemptBots` need none.
 
 For programs: `plainWordsFrom(comments, number)` in [`lib/judge.mjs`](lib/judge.mjs) takes the comments that GitHub's REST API gives for a
-pull request, and returns the newest ending as fields, or `null` when there is none, as with the ones merged before this rule.
+pull request, and returns the newest ending as fields, or `null` when there is none, as with one merged before this rule
+for which nobody ran `--explain`.
 
 This rule came later than the others. On that day, a pull request that was ✅ already turns ❌ at its next push, comment or edit, until
 `review-pr` has run once more.
