@@ -34,7 +34,7 @@ In this folder:
 - One thing at a time. A big change has one main thing. Tell that well, and name at most three others.
 - As long as the change is big. A small fix, one that repairs or changes a single thing, gets about 100 words in the whole form: one short
   sentence in each text, and only the steps that lead there. Leave out how other parts work, and what stays the same. A big change may take
-  about 250. What was not tried yet, or does not work yet, stays in, in a few words.
+  about 250.
 - Everybody on the internet can read this. No real names of people, films, shows, songs or places, no addresses of web pages, machines or
   mail, no keys, and nothing about somebody's home or plans, also when `request.md` or the code has them. Say "open the site" and name
   the page.
@@ -46,8 +46,9 @@ In this folder:
 - `before`: how it was until now.
 - `now`: how it is with this change. This too is shown on its own, below the title, so name the thing it is about and do not say "it" or
   "this" for something that only another text names.
-- `why`: why that is better, or what went wrong before.
-- `when`: when people get it, as in step 3. If the documents do not say, write that it comes after the merge.
+- `why`: why that is better, or what went wrong before. What was not tried yet, or does not work yet, is the last sentence here, in a few
+  words, and in no other text.
+- `when`: only when people get it, as in step 3. If the documents do not say, write that it comes after the merge.
 - `noticeable`: true when somebody who uses the project can see, hear or do something that is different. False when only those who build it
   notice, as with tests, checks, tidying up or notes. Faster or safer, with nothing to see, is false too.
 - `steps`: how to get there, one tap or click in each, beginning at the first page. Empty when `noticeable` is false.
