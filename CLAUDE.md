@@ -10,6 +10,8 @@ The rules shared by several repositories. First read [how we work](working-rules
 - **Old copies start the newest `review/review.mjs` and call `run(args, commit)`.** A copy that hands over halfway through `--wait`
   calls `run(args, commit, { head, until })`: the commit it is about, and when the limit is over, as `Date.now()` counts.
   Keep that file, both calls and those names as they are, or every old copy breaks.
+- **The release jobs of other repositories read the ending in plain words** with `plainWordsFrom(comments, number)` from `lib/judge.mjs`.
+  Keep that name and its fields.
 - **`settings/` only reads.** It never changes a setting, and what it could not read is ❓, never ✅.
 - Emojis are welcome everywhere, commits and pull requests included.
 

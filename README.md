@@ -24,14 +24,15 @@ repository that uses it follows on its next pull request.
 3. Check each finding against the code. Fix it and push, or say why not (see below). A push needs a new review, which also
    says whether the earlier findings are now settled.
 4. Where evidence is switched on, run the same command once more when CI is done. It judges the claims (see below).
-5. When nothing blocks, the status is ✅.
+5. When nothing blocks any more, it writes [the ending in plain words](#the-ending-in-plain-words-). Then the status is ✅.
 
 `review-pr` always does whatever is next, and the status always says what that is.
 
 ### One command from the push to the end ⏳
 
-`review-pr 12 --wait` does steps 2 to 4 in one go. **Agents: run this in the background after each push**, and write no loop of your own.
-After the code review it looks at CI once a minute, and judges the claims when CI is done. It never pushes and never merges.
+`review-pr 12 --wait` does steps 2 to 5 in one go. **Agents: run this in the background after each push**, and write no loop of your own.
+After the code review it looks at CI once a minute, judges the claims when CI is done, and writes the ending last. It never pushes and
+never merges.
 
 It stops, and says why, when a new commit is pushed, the pull request is closed or merged, or the limit is over (`wait.maxMinutes` in
 [`policy.json`](policy.json)). It also stops when something blocks: it looks for that before and after the wait, not during it. And
@@ -39,6 +40,8 @@ it stops when CI has not started after `wait.startMinutes`, as with a conflict. 
 still judges what CI made. It does not wait for a run that waits for an approval, but it names it. When the claims were edited
 meanwhile it looks at those first. When `review-pr` itself got a new version, that one goes on, also halfway through a first review.
 Where evidence is not switched on it waits for CI all the same.
+
+It writes no ending while CI is red, because the fix needs a new one. When a job that ran again turned CI green, run `review-pr 12` once more.
 
 ### The first review looks until it finds nothing serious 🔁
 
@@ -49,6 +52,39 @@ whole change again after every look that found something critical or major, and 
 - Each look is posted at once, as a round of its own. If the command is stopped halfway, nothing is lost: run it again and it goes on.
   It also stops when `review-pr` itself gets a new version meanwhile, because an old copy does not count.
 - Wait for the end before you fix and push. A push ends the first review, and later reviews look once, at what changed.
+
+### Things that are built twice ♻️
+
+Beside the very first look, a second reviewer gets [one question](review/twice.md): does this change build something that the project has
+already? It searches the whole project, and has to name both places. What it finds is in the same round and under the same rules, marked ♻️.
+When the other look has it too, it is listed once. Is it apart on purpose? Say why in a comment, or better, in the project's documents.
+
+It looks once for each pull request, and only when the change adds at least `twice.fromAddedLines` lines of code
+([`policy.json`](policy.json)), not counting tests, documents and settings. When it fails, the review goes on without it and says so.
+
+## The ending in plain words 🎉
+
+Changes come faster than a person can follow. So the last thing every pull request gets is one comment that tells its owner, as to a clever
+13-year-old, what it was before, what it is now, why, when people get it, and where to find it, step by step.
+**Without it there is no ✅.**
+
+- `review-pr` writes it by itself, as its last step, when nothing else is left to deal with. The reviewer of the policy writes it, with
+  [its own instructions](review/plain-words.md), from the change, the description and the judged claims. It takes a minute or two.
+- It is not a review. It settles no finding and hides none, and nothing in it is read as an answer.
+- It counts for one commit and one base branch. A push needs a new one, which goes into the same comment. Other words in the description do
+  not matter. If the comment is deleted, the next run posts a new one.
+- **Not good enough?** `review-pr 12 --explain` writes it again.
+- When people will notice nothing, it says that in place of the steps.
+- Everybody can read it, so web addresses, mail addresses, addresses of machines and numbers of findings are refused. After two refusals
+  the command shows the text and the reason, and posts nothing. Run it again.
+- When it cannot be written or posted, the review stays, the command ends with an error, and the next run does only this.
+- The bots in `exemptBots` need none.
+
+For programs: `plainWordsFrom(comments, number)` in [`lib/judge.mjs`](lib/judge.mjs) takes the comments that GitHub's REST API gives for a
+pull request, and returns the newest ending as fields, or `null` when there is none, as with the ones merged before this rule.
+
+This rule came later than the others. On that day, a pull request that was ✅ already turns ❌ at its next push, comment or edit, until
+`review-pr` has run once more.
 
 ## Evidence that it works 📸
 
@@ -177,7 +213,7 @@ counts if that was the newest on `main` when it was posted. One that was running
 (`overlapMinutes` in the policy). A review that counted goes on counting when `main` moves later. One that does not count says so
 in the status, and only a new review helps, not a comment. What it found still has to be settled.
 
-To try a change to this tool itself: `review/main.mjs 12 --local --dry-run`. A local copy never posts.
+To try a change to this tool itself: `review/main.mjs 12 --local --dry-run`, also with `--explain`. A local copy never posts.
 
 Run it inside the project, or add `--repo owner/name`. It knows whether Claude or Antigravity started it. Anyone else says
 `--with claude` or `--with gemini`. `--dry-run` prints the review and posts nothing.

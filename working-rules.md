@@ -6,7 +6,8 @@ The rules for agents in all my repositories, so that no repository repeats them.
 ## Building 🔨
 
 - **Never a second version of something.** Before you write code, look for the module that already does the job and extend it.
-  Code that two modules need moves to a shared one. When you find two versions of one thing, merge them.
+  Code that two modules need moves to a shared one. When you find two versions of one thing, merge them. The reviewer searches the
+  project for this. What is apart on purpose is written down, with the reason.
 - **The same thing looks and behaves the same everywhere.** When a change touches one place, check the places like it. Ask
   before you build an exception.
 - **A bug fix starts with a test that fails.** Then make it pass.
@@ -40,6 +41,8 @@ The rules for agents in all my repositories, so that no repository repeats them.
   the code, then fix it or say why not. The first review looks again and again until it finds nothing serious, so run it in the
   background and wait for its end before you push. With `--wait` it also waits for CI and then judges the claims, so an agent
   needs no loop of its own. [How that works](README.md).
+- **It ends with plain words.** The last thing `review-pr` does is one comment that tells the owner what changed, as to a 13-year-old, and
+  where to find it. The gate asks for it. Read it: it is how the owner follows the work. If it is wrong or unclear, `--explain` writes it again.
 - **The reviewer leaves style to CI.** Line length, unused imports, function counts, formatting and other lint or detekt
   findings are CI's job — do not raise them as review findings. The review spends its rounds on behaviour and correctness
   that a build cannot see.
