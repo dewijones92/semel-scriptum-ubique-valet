@@ -76,7 +76,7 @@ describe('a finding of the look for things built twice', () => {
   });
 
   it('is kept beside a different fault in the same file', () => {
-    const others = [finding({ title: 'After a timeout the row of OldList is posted again' }), finding({ title: 'It makes a copy, and MyOldList.kt never closes it' }), finding(), finding({ why: 'Given the rows of OldList it divides by zero.' }), finding({ title: 'It copies the wrong row' }), finding({ file: 'src/Third.kt', title: 'A second copy of OldList and NewList' })];
+    const others = [finding({ why: 'When the row is already there, it is added again. src/OldList.kt checks for that first.' }), finding({ why: 'With two rows the second one is lost, unlike in src/OldList.kt.' }), finding({ title: 'After a timeout the row of OldList is posted again' }), finding({ title: 'It makes a copy, and MyOldList.kt never closes it' }), finding(), finding({ why: 'Given the rows of OldList it divides by zero.' }), finding({ title: 'It copies the wrong row' }), finding({ file: 'src/Third.kt', title: 'A second copy of OldList and NewList' })];
     for (const one of others) expect(bothLooks(form(one), { findings: [twice()] }).findings).toHaveLength(2);
   });
 
