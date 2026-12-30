@@ -1,0 +1,46 @@
+import { WORDS_HEADING, policy } from '../lib/form.mjs';
+import { plain, short } from '../lib/judge.mjs';
+
+const NUMBER = '(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)';
+const REFUSED = [
+  [/https?:\/\/\S+|\bwww\.\S+|\b[a-z0-9][a-z0-9.-]*\.(?:com|org|net|io|dev|app|uk|local|lan|home|internal|arpa)\b(?!\w)/i, 'a web address. Say "open the site" and name the page'],
+  [/[^\s@]+@[^\s@]+\.[a-z]{2,}/i, 'a mail address. Leave it out'],
+  [new RegExp(`(?<![\\d.])(?:[1-9]\\d|1\\d\\d|2[0-4]\\d|25[0-5])(?:\\.${NUMBER}){3}(?![\\d.]*\\d)`), 'the address of a machine. Say what the machine is'],
+  [/\b(?:[0-9a-f]{1,4}:){4,}[0-9a-f:]*|\b[0-9a-f]{1,4}::[0-9a-f]+/i, 'the address of a machine. Say what the machine is'],
+  [/\br\d+#\d+/i, 'the id of a finding. Leave it out'],
+  [/(?<!\w)#\d{2,}/, 'the number of an issue. Say what it is about'],
+];
+
+export function wrongWords(form) {
+  const texts = Object.entries(form).flatMap(([name, value]) =>
+    typeof value === 'string' ? [[name, value]] : Array.isArray(value) ? value.map((step, index) => [`${name}[${String(index)}]`, step]) : [],
+  );
+  const refused = texts.flatMap(([name, text]) =>
+    REFUSED.flatMap(([pattern, what]) => {
+      const found = pattern.exec(text)?.[0];
+      return found ? [`form.${name} has "${found}", which looks like ${what}`] : [];
+    }),
+  );
+  const { noticeable, steps, tryThis } = form;
+  if (noticeable && (steps.length === 0 || tryThis.trim() === '')) refused.push('form.noticeable is true, so give the steps and one thing to try');
+  if (!noticeable && (steps.length > 0 || tryThis.trim() !== '')) refused.push('form.noticeable is false, so leave steps and tryThis empty');
+  return refused;
+}
+
+export function wordsBody({ form, commit, reviewer }) {
+  const { title, what, before, now, why, when, noticeable, steps, tryThis } = form;
+  const where = noticeable
+    ? [steps.map((step, index) => `${String(index + 1)}. ${plain(step)}`).join('\n'), `🧪 **Try this:** ${plain(tryThis)}`]
+    : ['🙈 Nowhere. You will not notice this one: only those who build it do.'];
+  return [
+    `${WORDS_HEADING}${plain(title)}`,
+    plain(what),
+    `⏮️ **Before:** ${plain(before)}`,
+    `✨ **Now:** ${plain(now)}`,
+    `💡 **Why:** ${plain(why)}`,
+    `📅 **When:** ${plain(when)}`,
+    '### 👉 Where to find it',
+    ...where,
+    `<sub>Written by ${policy.reviewers[reviewer.family].name} about ${short(commit)}, after the review. It is not a review.</sub>`,
+  ].join('\n\n');
+}

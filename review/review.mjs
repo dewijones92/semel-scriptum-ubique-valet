@@ -5,16 +5,17 @@ import { join, normalize } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { labelOf, textOf, wantedFor } from '../lib/evidence.mjs';
-import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, newRecordOfClaims, policy, problems, withoutMarkers } from '../lib/form.mjs';
-import { ApiFailed, get, postOnce, readPullRequest } from '../lib/github.mjs';
-import { inCell, judge, plain, sawTheCode, short } from '../lib/judge.mjs';
+import { labelOf, lineOf, textOf, wantedFor } from '../lib/evidence.mjs';
+import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, newRecordOfClaims, newWords, policy, problems, withoutMarkers, wordsSchema } from '../lib/form.mjs';
+import { ApiFailed, changeIfThere, get, postOnce, readPullRequest } from '../lib/github.mjs';
+import { commentToEdit, inCell, judge, plain, sawTheCode, short } from '../lib/judge.mjs';
 import { checkBeside } from '../settings/beside.mjs';
 import { tellSettings } from '../settings/command.mjs';
 import { log } from './log.mjs';
 import { newestTool } from './newest.mjs';
 import { ciNow, findProof } from './proof.mjs';
 import { askReviewer, familyFrom, stopReviewer } from './reviewers.mjs';
+import { wordsBody, wrongWords } from './words.mjs';
 
 const TRIES = 2;
 const MAX_BODY = 60_000;
@@ -22,9 +23,10 @@ const MAX_FORM = 45_000;
 const GIT_TIMEOUT_MS = 180_000;
 const REVIEW_TIMEOUT_MS = 8 * 60_000;
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
-const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--wait] [--again] [--dry-run [--local]] [--any-author]\n   or: review-pr --settings [--repo owner/name | --all]';
+const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--wait] [--again | --explain] [--dry-run [--local]] [--any-author]\n   or: review-pr --settings [--repo owner/name | --all]';
 const NOT_ON_MAIN = '0'.repeat(40);
 const OUTDATED = 'review-pr itself has a newer version now, so its last look does not count.';
+const ANOTHER = 'another review was posted';
 const NO_FILE = 'None: its job ran again and made none this time.';
 
 function sh(command, args, cwd) {
@@ -142,6 +144,14 @@ function prepareEvidence(repo, pr, claims, files, folder) {
   writeFileSync(join(folder, 'claims.md'), `# Claims about: ${pr.title}\n\n${told.join('\n\n')}\n`);
 }
 
+function prepareWords(repo, pr, { evidence }, folder) {
+  checkOut(repo, pr, folder);
+  writeFileSync(join(folder, 'request.md'), `# ${pr.title}\n\n${pr.body ?? ''}\n`);
+  if (!evidence) return;
+  const told = evidence.verdicts.map(({ claim, settled, why }) => `- ${lineOf(claim)}\n  - ${settled ? 'Proven' : 'NOT proven'}: ${plain(why)}`);
+  writeFileSync(join(folder, 'claims.md'), `# What the author claimed\n\n${told.join('\n') || evidence.text}\n`);
+}
+
 function onceEach(entries, asked, where, source) {
   const told = entries.map((entry) => entry.id);
   return [
@@ -218,10 +228,26 @@ function evidenceReview({ repo, pr, before, by, folder, proof: { claims, files }
   };
 }
 
+function plainWords({ repo, pr, before, by, folder }) {
+  return {
+    kind: 'words',
+    what: 'nothing is left to deal with, so it writes the ending in plain words',
+    prompt: 'plain-words.md',
+    schema: wordsSchema,
+    prepare: () => prepareWords(repo, pr, before, folder),
+    wrongIn: wrongWords,
+    recordOf: (form) => newWords(pr, by, form, before.evidence?.text),
+    bodyOf: (record) => bodyWith(wordsBody(record), encode(record, 'words')),
+    postedIn: (result) => result.words.at(-1)?.at,
+    showRefused: true,
+  };
+}
+
 async function fillIn(job, family, folder) {
   const deadline = Date.now() + REVIEW_TIMEOUT_MS;
   const prompt = promptFrom(job.prompt);
   let wrong = [];
+  let refused = null;
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     const again = wrong.length > 0 ? `\n\nYour last answer was refused. Fix this and answer again:\n- ${wrong.join('\n- ')}` : '';
     try {
@@ -231,11 +257,13 @@ async function fillIn(job, family, folder) {
       const record = wrong.length === 0 ? job.recordOf(form) : null;
       if (record && encode(record, job.kind).length > MAX_FORM) wrong = ['form is too long to post: keep the worst findings and shorten the texts'];
       if (wrong.length === 0) return record;
+      refused = `${JSON.stringify(form, null, 2)}\nWhy:\n- ${wrong.join('\n- ')}`;
     } catch (error) {
       wrong = [error.message];
     }
     log(`attempt ${String(attempt)} of ${String(TRIES)} was refused: ${wrong.join('; ')}`);
   }
+  if (job.showRefused && refused) console.log(`\nThis was refused, and is not posted:\n${refused}`);
   throw new Error('no usable review, so nothing was posted');
 }
 
@@ -331,7 +359,7 @@ function proofFor(repo, pr, evidence) {
 
 function readNow(repo, number) {
   const read = readPullRequest(repo, number);
-  return { pr: read.pr, result: judge(read) };
+  return { pr: read.pr, result: judge(read), toEdit: commentToEdit(read.comments) };
 }
 
 function readAgain(repo, number, last) {
@@ -349,11 +377,12 @@ function tellFirstReview(number, { firstReview }, stoppedBy) {
   else if (firstReview?.stoppedAtTheLimit) console.log(`\n⚠️ The first review stopped after ${String(firstReview.looks)} looks, and the last one still found something serious. There may be more.`);
 }
 
-function movedOn(then, now, postedIn) {
+function movedOn(then, now, { kind, postedIn }) {
   if (now.pr.head.sha !== then.pr.head.sha) return 'a new commit was pushed';
   if (now.pr.base.ref !== then.pr.base.ref) return 'the base branch changed';
-  if (now.result.evidence?.text !== then.result.evidence?.text) return 'the claims were edited';
-  return postedIn(now.result) !== postedIn(then.result) ? 'another review was posted' : null;
+  if (kind !== 'words' && now.result.evidence?.text !== then.result.evidence?.text) return 'the claims were edited';
+  const posted = postedIn(now.result);
+  return posted && posted !== postedIn(then.result) ? ANOTHER : null;
 }
 
 const needsALook = (result) => !result.reviewed || result.firstReview?.goesOn === true;
@@ -372,21 +401,30 @@ function openSession({ repo, number, sha, family, tool, dryRun }) {
     process.exit(SIGNALS[signal]);
   };
   for (const signal of Object.keys(SIGNALS)) process.once(signal, onSignal);
-  const look = async (then, proof = null) => {
+  const post = (job, { pr, toEdit }, body) => {
+    if (job.kind !== 'words') return postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body });
+    if (toEdit && changeIfThere(`repos/${repo}/issues/comments/${String(toEdit)}`, { body })) return log(`put it in the comment that was there, ${String(toEdit)}`);
+    return postOnce(`repos/${repo}/issues/${String(number)}/comments`, { body });
+  };
+  const look = async (then, { proof = null, words = false } = {}) => {
     folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
     try {
       const context = { repo, pr: then.pr, before: then.result, by, folder, proof };
-      const job = proof ? evidenceReview(context) : then.result.onlyClaims ? claimsReview(context) : codeReview(context);
+      const job = words ? plainWords(context) : proof ? evidenceReview(context) : then.result.onlyClaims ? claimsReview(context) : codeReview(context);
       job.prepare();
-      log(`${name} (${effort}) is reviewing ${repo}#${String(number)} at ${short(then.pr.head.sha)}: ${job.what}. This takes a few minutes`);
+      log(`${name} (${effort}) is at work on ${repo}#${String(number)} at ${short(then.pr.head.sha)}: ${job.what}. This takes a few minutes`);
       const started = Date.now();
       const record = await fillIn(job, family, folder);
       log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s`);
       if (dryRun) return void console.log(job.bodyOf(record));
       const now = readNow(repo, number);
-      const moved = movedOn(then, now, job.postedIn);
+      const moved = movedOn(then, now, job);
+      if (moved === ANOTHER && words && !now.result.unexplained) {
+        log('another run posted the ending in plain words meanwhile, so this one is not posted');
+        return now;
+      }
       if (moved) throw new Error(`${moved} during this review, so it was not posted. Run review-pr ${String(number)} again`);
-      postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: then.pr.head.sha, event: 'COMMENT', body: job.bodyOf(record) });
+      post(job, now, job.bodyOf(record));
       return readNow(repo, number);
     } finally {
       removeFolder();
@@ -471,10 +509,25 @@ function newerCopy(tool, newest) {
   }
 }
 
+async function explain(session, ended) {
+  try {
+    return { ...ended, now: await session.look(ended.now, { words: true }) };
+  } catch (error) {
+    if (session.dryRun) throw error;
+    return { ...ended, now: readAgain(session.repo, session.number, ended.now), unwritten: error.message };
+  }
+}
+
 async function finish(session, start, { newest, everyMs, maxMs, startMs, until }) {
   const began = Date.now();
   const limits = { until: until ?? began + maxMs, startBy: began + startMs, everyMs };
   const goesOn = (now, newer) => ({ now, newer: newer && { ...newer, head: session.sha, until: limits.until } });
+  const explained = async (ended) => {
+    if (!ended.now.result.unexplained) return ended;
+    if (ended.red?.length > 0) return { ...ended, why: `CI ended red, so the ending in plain words waits, because a fix needs a new one. When CI is green, run review-pr ${String(session.number)} again` };
+    const newer = newerCopy(session.tool, newest);
+    return newer ? goesOn(ended.now, newer) : explain(session, ended);
+  };
   const blocked = ({ result }) => result.blocking.some((finding) => finding.level !== 'claim');
   let now = start;
   for (;;) {
@@ -487,10 +540,10 @@ async function finish(session, start, { newest, everyMs, maxMs, startMs, until }
     if (blocked(now)) return { now, ...ci, why: 'something blocks' };
     const proof = needsALook(now.result) ? null : proofFor(session.repo, now.pr, now.result.evidence);
     if (proof?.running) continue;
-    if (!proof?.files && !now.result.onlyClaims) return { now, ...ci, why: proof?.wait };
+    if (!proof?.files && !now.result.onlyClaims) return explained({ now, ...ci, why: proof?.wait });
     const newer = newerCopy(session.tool, newest);
     if (newer) return goesOn(now, newer);
-    if (proof) return { now: await session.look(now, proof), ...ci, why: proof.wait };
+    if (proof) return explained({ now: await session.look(now, { proof }), ...ci, why: proof.wait });
     log('the claims were edited meanwhile, so it looks at those first');
     ({ now } = await reviewCode(session, now));
   }
@@ -511,6 +564,7 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
       with: { type: 'string' },
       wait: { type: 'boolean' },
       again: { type: 'boolean' },
+      explain: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
       'any-author': { type: 'boolean' },
       settings: { type: 'boolean' },
@@ -527,6 +581,7 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
   if (!Number.isInteger(number) || number < 1 || positionals.length !== 1 || values.all) throw new Error(USAGE);
   if (!tool && !values['dry-run']) throw new Error('--local runs a copy that may differ from main, so it only works with --dry-run');
   if (values.wait && values['dry-run']) throw new Error('--wait is for a review that is posted, so it does not go with --dry-run');
+  if (values.explain && (values.wait || values.again)) throw new Error(USAGE);
   if (!Object.hasOwn(policy.reviewers, family ?? '')) throw new Error(`say who reviews: --with ${Object.keys(policy.reviewers).join(' or --with ')}`);
   const repo = repoHere();
   const start = readNow(repo, number);
@@ -540,9 +595,12 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
   const { evidence } = before;
   if (evidence?.problems.length > 0)
     throw new Error(`${repo} asks for evidence. Put this right in the description of #${String(number)} first, then run review-pr ${String(number)} again:\n- ${evidence.problems.join('\n- ')}`);
-  const reviewing = needsALook(before) || values.again;
-  const proof = reviewing || values.wait ? null : proofFor(repo, pr, evidence);
-  if (!reviewing && !values.wait && !proof?.files) {
+  if (values.explain && !values['dry-run'] && !before.unexplained && before.state !== 'success')
+    throw new Error(`there is nothing to explain yet. First this: ${before.description}`);
+  const reviewing = !values.explain && (needsALook(before) || values.again);
+  const proof = reviewing || values.wait || values.explain ? null : proofFor(repo, pr, evidence);
+  const explaining = values.explain || before.unexplained;
+  if (!reviewing && !values.wait && !proof?.files && !explaining) {
     if (!proof) log(`${short(pr.head.sha)} is reviewed already; add --again for another review of the same commit`);
     tell(number, before);
     if (proof) console.log(`\n${proof.wait}`);
@@ -556,9 +614,11 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
   const session = openSession({ repo, number, sha: pr.head.sha, family, tool, dryRun: values['dry-run'] });
   let ended = {};
   try {
-    const { now, stoppedBy } = reviewing ? await reviewCode(session, start) : { now: proof ? await session.look(start, proof) : start, stoppedBy: null };
+    const { now, stoppedBy } = reviewing ? await reviewCode(session, start) : { now: proof?.files ? await session.look(start, { proof }) : start, stoppedBy: null };
     if (!now) return await session.settings.tell();
     ended = values.wait && (!stoppedBy || stoppedBy === OUTDATED) ? await finish(session, now, { newest, everyMs, maxMs, startMs, until }) : { now };
+    if (!values.wait && !stoppedBy && (values.explain || now.result.unexplained)) ended = await explain(session, ended);
+    if (!ended.now) return await session.settings.tell();
     if (!ended.newer) {
       tell(number, ended.now.result);
       if (reviewing && !before.onlyClaims) tellFirstReview(number, ended.now.result, stoppedBy);
@@ -566,6 +626,7 @@ export async function run(args, tool, { newest = newestTool, everyMs = policy.wa
       tellCI(ended);
       await session.settings.tell();
     }
+    if (ended.unwritten) throw new Error(`the ending in plain words is not there: ${ended.unwritten}. All else is done, so review-pr ${String(number)} does only this the next time`);
   } finally {
     session.close();
   }
