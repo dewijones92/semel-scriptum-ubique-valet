@@ -52,12 +52,27 @@ describe('a finding of the look for things built twice', () => {
     const same = [
       finding({ title: 'NewList is a second copy of the list', fix: 'Use OldList.kt for it.' }),
       finding({ file: 'src/OldList.kt', title: 'This is copied in src/NewList.kt' }),
+      finding({ title: 'This is a second version of the one in OldList.kt', fix: 'Import it.' }),
+      finding({ why: 'It does the same job as src/OldList.kt.' }),
+      finding({ why: 'The list already exists in OldList.kt.' }),
     ];
     for (const one of same) expect(bothLooks(form(one), { findings: [twice()] }).findings).toEqual([{ ...one, severity: 'major' }]);
     const worse = { ...same[0], severity: 'critical' };
     expect(bothLooks(form(worse), { findings: [twice()] }).findings).toEqual([worse]);
     const inOneFile = twice({ existing: { file: 'src/NewList.kt', line: 90 } });
     expect(bothLooks(form(finding({ line: 88, why: 'It is a copy of the one above.' })), { findings: [inOneFile] }).findings).toHaveLength(1);
+  });
+
+  it('stands for one of several between the same two files, the nearest', () => {
+    const near = finding({ line: 10, title: 'A copy of the one in OldList.kt' });
+    const far = twice({ line: 80, title: 'The rule for moving a row exists twice' });
+    const small = twice({ line: 11, severity: 'minor' });
+    for (const findings of [[small, far], [far, small]]) {
+      const both = bothLooks(form(near), { findings }).findings;
+      expect(both.map(({ severity, line }) => [severity, line])).toEqual([['major', 80], ['minor', 10]]);
+    }
+    const everyOne = [near, { ...near, line: 78 }];
+    expect(bothLooks(form(...everyOne), { findings: [small, far] }).findings.map(({ severity, line }) => [severity, line])).toEqual([['major', 78], ['minor', 10]]);
   });
 
   it('is kept beside a different fault in the same file', () => {
