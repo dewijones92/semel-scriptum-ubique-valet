@@ -182,7 +182,7 @@ export function promptFrom(name) {
   return read(name).replace(/\{\{([\w-]+\.md)\}\}/g, (_, part) => read(part).trim());
 }
 
-function codeReview({ repo, pr, before, by, folder }) {
+export function codeReview({ repo, pr, before, by, folder }) {
   const round = before.rounds.length + 1;
   return {
     kind: 'review',
@@ -198,7 +198,7 @@ function codeReview({ repo, pr, before, by, folder }) {
   };
 }
 
-function twiceLook(folder) {
+export function twiceLook(folder) {
   const read = () => readFileSync(join(folder, 'change.diff'), 'utf8');
   return {
     prompt: 'twice.md',
@@ -222,7 +222,7 @@ function claimsReview(context) {
   };
 }
 
-function evidenceReview({ repo, pr, before, by, folder, proof: { claims, files } }) {
+export function evidenceReview({ repo, pr, before, by, folder, proof: { claims, files } }) {
   return {
     kind: 'evidence',
     what: `the evidence for ${claims.map((claim) => claim.id).join(', ')}`,
@@ -262,10 +262,10 @@ function withMaterial(prompt, material, family, folder) {
   return `${prompt}\n\nThose parts stand in the file \`material.md\`, in the folder where you are. Read that whole file first, and nothing else.`;
 }
 
-async function fillIn(job, family, folder) {
+export async function fillIn(job, family, folder) {
   const limit = Number(process.env['REVIEW_LIMIT_MS'] ?? REVIEW_TIMEOUT_MS);
   const prompt = withMaterial(promptFrom(job.prompt), job.material?.(), family, folder);
-  const { effort, withoutTools } = job;
+  const { effort, withoutTools, heard } = job;
   let deadline = Date.now() + limit;
   let tries = TRIES;
   let wasLate = false;
@@ -274,7 +274,7 @@ async function fillIn(job, family, folder) {
   for (let attempt = 1; attempt <= tries; attempt++) {
     const again = wrong.length > 0 ? `\n\nYour last answer was refused. Fix this and answer again:\n- ${wrong.join('\n- ')}` : '';
     try {
-      const form = await askReviewer(family, { prompt: prompt + again, schema: job.schema, folder, timeout: deadline - Date.now(), effort, withoutTools });
+      const form = await askReviewer(family, { prompt: prompt + again, schema: job.schema, folder, timeout: deadline - Date.now(), effort, withoutTools, heard });
       wrong = problems(form, job.schema);
       if (wrong.length === 0) wrong = job.wrongIn(form);
       const record = wrong.length === 0 ? job.recordOf(form) : null;

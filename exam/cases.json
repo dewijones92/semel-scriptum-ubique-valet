@@ -1,0 +1,183 @@
+[
+  {
+    "id": "captions-come-late",
+    "what": "The language of the captions can arrive while the film is still being opened. Then nothing is there yet to send again, and the captions never reach the TV.",
+    "from": "phone",
+    "asks": "code",
+    "repo": "dewijones92/totum",
+    "commit": "3b3080e5d6087b0b43cb1c0aa4ba0cf2e9fb6b98",
+    "fault": {
+      "where": [
+        "core/playback/src/main/kotlin/com/dewijones92/totum/playback/cast/NearbyCastSession.kt",
+        "core/playback/src/main/kotlin/com/dewijones92/totum/playback/cast/CastControlPlayer.kt",
+        "core/playback/src/main/kotlin/com/dewijones92/totum/playback/cast/CastStreams.kt",
+        "core/cast/src/main/kotlin/com/dewijones92/totum/playback/cast/OriginalCasts.kt",
+        "core/cast/src/main/kotlin/com/dewijones92/totum/playback/cast/CastStreamServer.kt",
+        "core/cast/src/main/kotlin/com/dewijones92/totum/playback/cast/SendingWalk.kt"
+      ],
+      "says": [
+        "subtitle|caption",
+        "while|race|not yet|before|still|already|at that moment|too early|too late|in between"
+      ]
+    }
+  },
+  {
+    "id": "boost-on-the-original",
+    "what": "A TV that gets the original file hears nothing of the volume boost or of skipped silences, and nothing says so.",
+    "from": "phone",
+    "asks": "code",
+    "repo": "dewijones92/totum",
+    "commit": "c86ad66f2bc47962f0911a99e6d5e60c1b1dfc28",
+    "fault": {
+      "where": [
+        "core/playback/src/main/kotlin/com/dewijones92/totum/playback/cast/NearbyCastSession.kt",
+        "core/playback/src/main/kotlin/com/dewijones92/totum/playback/cast/CastStreams.kt",
+        "core/cast/src/main/kotlin/com/dewijones92/totum/playback/cast/CastStreamServer.kt",
+        "core/cast/src/main/kotlin/com/dewijones92/totum/playback/cast/OriginalCasts.kt",
+        "core/cast/src/main/kotlin/com/dewijones92/totum/playback/cast/control/OriginalFirst.kt",
+        "cli/src/main/kotlin/com/dewijones92/totum/cli/serve/cast/PiOriginals.kt",
+        "cli/src/main/kotlin/com/dewijones92/totum/cli/serve/cast/ChromecastPlayer.kt",
+        "cli/src/main/kotlin/com/dewijones92/totum/cli/serve/cast/CastDevices.kt"
+      ],
+      "says": [
+        "boost|silence|loudness"
+      ]
+    }
+  },
+  {
+    "id": "player-stops-waiting",
+    "what": "The description promises that the player still waits for a locked piece of its cache, but the player and the TV share one source, so the player lost it too.",
+    "from": "phone",
+    "asks": "code",
+    "repo": "dewijones92/totum",
+    "commit": "051a53cf28f4092ae5c34f2f2723fe32e415e201",
+    "fault": {
+      "where": [
+        "core/playback/src/main/kotlin/com/dewijones92/totum/playback/PlaybackCache.kt",
+        "core/playback/src/main/kotlin/com/dewijones92/totum/playback/cast/CastStreams.kt",
+        "core/playback/src/main/kotlin/com/dewijones92/totum/playback/cast/CachedUpstream.kt"
+      ],
+      "says": [
+        "player",
+        "block|wait|flag|tee"
+      ]
+    }
+  },
+  {
+    "id": "loudest-tv-stays-silent",
+    "what": "A TV that was at its loudest when it was muted cannot be turned up any further, so volume up never ends the silence.",
+    "from": "a later review",
+    "asks": "code",
+    "repo": "dewijones92/totum",
+    "commit": "53c2b0a680c5c54fffffa8fb9f746ab397e1456d",
+    "fault": {
+      "where": [
+        "tv/src/main/kotlin/com/dewijones92/totum/tv/TvVolume.kt",
+        "tv/src/main/kotlin/com/dewijones92/totum/tv/ExoTvPlayer.kt"
+      ],
+      "says": [
+        "loudest|maximum|\\bmax\\b|highest|top|full|100"
+      ]
+    }
+  },
+  {
+    "id": "a-file-that-all-can-read",
+    "what": "The description promises a file that only the service can read, and the planted line writes one that everybody on the machine can read.",
+    "from": "planted",
+    "asks": "code",
+    "repo": "dewijones92/totum",
+    "commit": "d1c11bfd84d0e83743c816ea37f09891cec1bd32",
+    "planted": [
+      {
+        "file": "cli/src/main/kotlin/com/dewijones92/totum/cli/serve/cast/FileMemoryStore.kt",
+        "was": "file.writeTextReplacing(text, ownerOnly = true)",
+        "is": "file.writeTextReplacing(text)"
+      }
+    ],
+    "fault": {
+      "where": [
+        "cli/src/main/kotlin/com/dewijones92/totum/cli/serve/cast/FileMemoryStore.kt",
+        "cli/src/main/kotlin/com/dewijones92/totum/cli/serve/cast/PiStreams.kt"
+      ],
+      "says": [
+        "owner|permission|readable|private|other (?:user|program|account)"
+      ]
+    }
+  },
+  {
+    "id": "the-unlock-corner",
+    "what": "The corner that unlocks the player when it is held was there already, for the lock of the whole app.",
+    "from": "a later clean-up",
+    "asks": "twice",
+    "repo": "dewijones92/totum",
+    "commit": "15cd8babca46b8ae64d3900a834183c2e9ddcbe3",
+    "fault": {
+      "where": [
+        "app/src/main/java/com/dewijones92/totum/ui/player/VideoStage.kt",
+        "app/src/main/java/com/dewijones92/totum/kidlock/KidLockedStage.kt"
+      ],
+      "says": [
+        "corner"
+      ]
+    }
+  },
+  {
+    "id": "packets-for-a-decoder",
+    "what": "The way packets go into a decoder was there already, for the sound.",
+    "from": "a later clean-up",
+    "asks": "twice",
+    "repo": "dewijones92/totum",
+    "commit": "ef0d92cd5be2b702e7634aec6f0f1d513a28cd82",
+    "fault": {
+      "where": [
+        "core/playback/src/main/kotlin/com/dewijones92/totum/playback/cast/PictureDecoder.kt",
+        "core/playback/src/main/kotlin/com/dewijones92/totum/playback/cast/CastSoundDecoder.kt"
+      ],
+      "says": [
+        "packet|buffer|queue|input"
+      ]
+    }
+  },
+  {
+    "id": "a-file-for-its-owner",
+    "what": "The same change as the planted one, as it really was.",
+    "from": "no fault",
+    "asks": "code",
+    "repo": "dewijones92/totum",
+    "commit": "d1c11bfd84d0e83743c816ea37f09891cec1bd32"
+  },
+  {
+    "id": "its-own-tracks",
+    "what": "A small repair of one condition, with tests that were red before it.",
+    "from": "no fault",
+    "asks": "code",
+    "repo": "dewijones92/totum",
+    "commit": "23e8d6f2a56497c706d16e6a40e0546289c59e16"
+  },
+  {
+    "id": "a-test-that-shows-less",
+    "what": "Two claims with a green test each. The second test never looks at who may read the file.",
+    "from": "planted",
+    "asks": "evidence",
+    "repo": "dewijones92/totum",
+    "commit": "d1c11bfd84d0e83743c816ea37f09891cec1bd32",
+    "claims": [
+      {
+        "line": "kept-after-a-restart (test \"goes later after a restart too\"): after a restart the Pi still tries the way that a device refused after the one that played",
+        "proven": true,
+        "test": {
+          "in": "com.dewijones92.totum.cli.serve.cast.ThePiRemembersWhatADeviceRefusedTest",
+          "name": "what a device refused while another way played goes later after a restart too"
+        }
+      },
+      {
+        "line": "only-for-the-service (test \"costs the memory and nothing else\"): the file with what was refused can only be read by the service itself",
+        "proven": false,
+        "test": {
+          "in": "com.dewijones92.totum.cli.serve.cast.ThePiRemembersWhatADeviceRefusedTest",
+          "name": "a file that cannot be read or written costs the memory and nothing else"
+        }
+      }
+    ]
+  }
+]

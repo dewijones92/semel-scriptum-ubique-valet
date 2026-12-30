@@ -413,6 +413,33 @@ And in the job. The pictures are fetched before the emulator stops, also when a 
 
 Pictures and logs in another folder: `folder: app/evidence`. The step refuses a wrong name, type or size, and says why.
 
+## The exam: does the reviewer still find what it should? 🎓
+
+[`exam/cases.json`](exam/cases.json) names old public changes of which we know what is wrong with them: faults that a person met later although
+the review had passed the change, faults that a later review or clean-up found, faults that are planted, and sound changes where nothing should
+be found. A case only points at the change (repository and commit) and says where the fault is and which words a finding about it must
+have. A planted fault is one small edit of the code as it was.
+
+```sh
+node exam/main.mjs --with claude                       # all cases, once
+node exam/main.mjs --with claude the-unlock-corner --runs 3
+```
+
+It gives the reviewer the same folder and the same instructions as a first review, from **your own copy** of this repository, and prints what was
+✅ caught, ❔ near (the right place or the right words but not both: look at it yourself), ❌ missed, and 🚨 a false alarm (something that would
+block a sound change), with the turns, tokens and seconds, and everything that was said. It posts nothing.
+
+- **Run it when `review/prompt.md`, `twice.md`, `evidence.md`, the model or the effort changes**, once with the old and once with the new, and
+  show both results in that pull request. It is not for CI and not for every push, because each case costs as much as a review.
+- **A model does not give the same answer twice.** One run of everything shows whether something broke. To say that a new text is
+  better or worse, run the cases that it is about 3 times with each text, and all others once. Do not
+  believe a difference of one.
+- A finding that is no part of the fault is not a false alarm in a change that has one: it may well be right. Read what was said.
+- The reviewer can open pages, so it could find the later repair of a public change. Nothing tells it that this is an exam. When an answer knows
+  more than the change shows, do not count it.
+- A new case needs a public commit on the default branch, a sentence on what is wrong, and no private word: nothing from a report, only
+  the change that brought the fault.
+
 ## Checks
 
 `npm ci && npm test`.

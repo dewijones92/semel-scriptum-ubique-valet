@@ -13,6 +13,8 @@ The rules shared by several repositories. First read [how we work](working-rules
 - **The release jobs of other repositories read the ending in plain words** with `plainWordsFrom(comments, number)` from `lib/judge.mjs`.
   Keep that name and its fields.
 - **`settings/` only reads.** It never changes a setting, and what it could not read is ❓, never ✅.
+- **A change to a prompt in `review/`, or to the model or effort of a reviewer, shows the result of [the exam](README.md#the-exam-does-the-reviewer-still-find-what-it-should-)
+  before and after** in its pull request.
 - Emojis are welcome everywhere, commits and pull requests included.
 
 Tests: `npm ci && npm test`.
