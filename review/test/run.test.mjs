@@ -84,12 +84,12 @@ else if (path.endsWith('/evidence.json') && !world.evidence) {
 `;
 
 const FAKE_CLAUDE = `#!/usr/bin/env node
-const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs');
+const { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } = require('node:fs');
 const prompt = readFileSync(0, 'utf8');
 const seen = (name) => (existsSync(name) ? readFileSync(name).toString('hex') : null);
 const claims = existsSync('claims.md') ? readFileSync('claims.md', 'utf8') : null;
 const change = existsSync('change.diff');
-appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, change, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md') && readFileSync('request.md', 'utf8'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
+appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, change, files: existsSync('code') && readdirSync('code').filter((name) => name !== '.git'), claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md') && readFileSync('request.md', 'utf8'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
 const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
 const { proven, looks = [], reviews } = world;
 if (prompt.startsWith('# Tell people')) {
@@ -679,6 +679,48 @@ describe('the ending in plain words', () => {
     await reviewPr();
     expect(plainWordsFrom(comments(), 7)).not.toBe(null);
   }, 30_000);
+
+  describe('of a pull request that is merged', () => {
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: process.env.FAKE_REPO, encoding: 'utf8' }).trim();
+    const merged = (...how) => {
+      git('merge', '--quiet', ...how, 'work');
+      if (how.includes('--squash')) git('commit', '--quiet', '-m', 'a, squashed');
+      const merge_commit_sha = git('rev-parse', 'HEAD');
+      writeFileSync(join(process.env.FAKE_REPO, 'later.txt'), 'later\n');
+      git('add', '.');
+      git('commit', '--quiet', '-m', 'later');
+      save({ pr: { ...world.pr, state: 'closed', merged: true, merge_commit_sha } });
+    };
+
+    it.each([[['--no-ff', '-m', 'merge']], [['--squash']]])('is written afterwards from what was merged, with no review and whatever the reviews say: %j', async (how) => {
+      merged(...how);
+      save({ evidence: true });
+      const told = await reviewPr('--explain');
+      expect(told).toContain('🎉 The ending of #7, which is merged, is there: https://example.test/words');
+      expect(told).not.toMatch(/❌|✅ Nothing/);
+      expect(asked()).toHaveLength(0);
+      expect(reviews()).toEqual([]);
+      expect(askedForWords()[0].request).toContain('This is merged already');
+      expect(askedForWords()[0].files).toEqual(['a.txt']);
+      expect(comments()[0].body).toContain('after it was merged. It is not a review.');
+      expect(plainWordsFrom(comments(), 7)).toMatchObject({ commit: world.pr.head.sha });
+      save({ words: [{ form: { title: 'Better words' } }] });
+      await reviewPr('--explain');
+      expect(comments()).toMatchObject([{ body: expect.stringContaining('Better words') }]);
+    }, 30_000);
+
+    it('is still not reviewed, says how to try again, and one that was closed gets none', async () => {
+      merged('--no-ff', '-m', 'merge');
+      await expect(reviewPr()).rejects.toThrow('is closed');
+      save({ words: [{ fails: true }, { fails: true }] });
+      await expect(reviewPr('--explain')).rejects.toThrow(/was not written: no usable review[\s\S]*To try again: review-pr 7 --explain/);
+      save({ pr: { ...world.pr, merged: false } });
+      await expect(reviewPr('--explain')).rejects.toThrow('is closed');
+      save({ pr: { ...world.pr, merged: true, author_association: 'NONE', user: { login: 'other' } } });
+      await expect(reviewPr('--explain')).rejects.toThrow('not by the owner');
+      expect(comments()).toEqual([]);
+    }, 30_000);
+  });
 
   it('is shown and not posted in a dry run', async () => {
     expect(await reviewPr('--explain', '--dry-run')).toContain('## 🎉 In plain words: A badge you can see');

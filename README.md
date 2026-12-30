@@ -74,6 +74,8 @@ Changes come faster than a person can follow. So the last thing every pull reque
 - It counts for one commit and one base branch. A push needs a new one, which goes into the same comment. Other words in the description do
   not matter. If the comment is deleted, the next run posts a new one.
 - **Not good enough?** `review-pr 12 --explain` writes it again.
+- **Merged before this rule?** The same command writes one for a merged pull request. It tells the change as it was merged, against its base
+  branch of that moment. It sets no status, and it is no review.
 - When people will notice nothing, it says that in place of the steps.
 - Everybody can read it, so the usual web addresses, mail addresses, addresses of machines and numbers of findings are refused. After two
   refusals the command shows the text and the reason, and posts nothing. Run it again.
