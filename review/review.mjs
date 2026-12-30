@@ -4,6 +4,7 @@ import { join, normalize } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { withCarried } from '../lib/carried.mjs';
 import { labelOf, textOf, wantedFor } from '../lib/evidence.mjs';
 import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, newRecordOfClaims, newWords, policy, problems, twiceSchema, withoutMarkers, wordsEffort, wordsSchema } from '../lib/form.mjs';
 import { ApiFailed, get, postOnce, readPullRequest, remove } from '../lib/github.mjs';
@@ -11,7 +12,7 @@ import { endingsIn, inCell, judge, plain, sawTheCode, short } from '../lib/judge
 import { checkBeside } from '../settings/beside.mjs';
 import { tellSettings } from '../settings/command.mjs';
 import { reasonOf, sh } from './git.mjs';
-import { changeIn, tidy, withCopy } from './kept.mjs';
+import { changeIn, tidy, withCopy, withGitAlone } from './kept.mjs';
 import { log } from './log.mjs';
 import { materialFor } from './material.mjs';
 import { wrongNames } from './names.mjs';
@@ -51,7 +52,7 @@ const ANOTHER_LOOK = [
     'Do not report a fault again in other words, and do not call a small one serious to have something to say. An empty list is a good end.',
 ];
 
-function changedClaims(before, evidence) {
+function changedClaims(before, evidence, carried) {
   const now = evidence.text.split('\n');
   const told = ({ line, judged }) => {
     const verdict = judged ? `${judged.proven ? 'was proven' : 'was judged NOT proven'}: ${plain(judged.why)}` : 'was not judged yet';
@@ -59,7 +60,10 @@ function changedClaims(before, evidence) {
   };
   return [
     '# Only the claims changed',
-    'The code of this commit was reviewed in an earlier round, and did not change since. So look only at the claims, and at the earlier findings below.',
+    (carried
+      ? 'The change was reviewed in an earlier round. Since then the branch only took in its base branch, as git itself merges it. So look'
+      : 'The code of this commit was reviewed in an earlier round, and did not change since. So look') +
+      ' only at the claims, and at the earlier findings below.',
     '## The claims before',
     before.length > 0 ? before.map(told).join('\n') : 'None.',
     '## The claims now',
@@ -67,7 +71,7 @@ function changedClaims(before, evidence) {
   ];
 }
 
-export function request(pr, { rounds, findings, firstReview, onlyClaims, evidence }) {
+export function request(pr, { rounds, findings, firstReview, onlyClaims, evidence, carried }) {
   const { open, answered } = toJudge(findings);
   const describe = (finding) =>
     [
@@ -79,7 +83,7 @@ export function request(pr, { rounds, findings, firstReview, onlyClaims, evidenc
   return [
     `# Round ${String(rounds.length + 1)}: ${pr.title}`,
     pr.body ?? '',
-    ...(onlyClaims ? changedClaims(onlyClaims.before, evidence) : firstReview ? ANOTHER_LOOK : []),
+    ...(onlyClaims ? changedClaims(onlyClaims.before, evidence, carried) : firstReview && !carried ? ANOTHER_LOOK : []),
     '# Open findings from earlier rounds: judge each one under `earlier`',
     ...(open.length > 0 ? open.map(describe) : ['None.']),
     ...(answered.length > 0 ? ['# Findings the author says are dealt with: judge these under `earlier` too', ...answered.map(describe)] : []),
@@ -245,7 +249,7 @@ function plainWords({ repo, pr, before, by }) {
     material: () => material.text,
     wrongIn: (form) => [...wrongWords(form), ...wrongNames(tidied(form), material.names)],
     recordOf: (form) => newWords(pr, by, tidied(form), before.evidence?.text),
-    bodyOf: (record) => bodyWith(wordsBody(record, pr.merged), encode(record, 'words')),
+    bodyOf: (record) => bodyWith(wordsBody(record, pr.merged, before.carried?.from), encode(record, 'words')),
     postedIn: (result) => result.words.at(-1)?.at,
     showRefused: true,
   };
@@ -324,14 +328,15 @@ function bodyWith(shown, form) {
   return `${[...withoutMarkers(shown)].slice(0, Math.max(0, MAX_BODY - form.length)).join('')}\n\n${form}`;
 }
 
-function provenBefore(claims, verdicts) {
+function provenBefore(claims, verdicts, commit) {
   const kept = verdicts.filter((verdict) => verdict.settled && !claims.some((claim) => claim.id === verdict.claim.id));
   if (kept.length === 0) return [];
   const rounds = [...new Set(kept.map((verdict) => verdict.judgedIn))].map((round) => {
     const inIt = kept.filter((verdict) => verdict.judgedIn === round);
     return `${String(inIt.length)} in [round ${String(round)}](${inIt.at(-1).url})`;
   });
-  return [`✅ Proven before, for this same commit, and not judged again: ${rounds.join(', ')}.`];
+  const earlier = kept.find((verdict) => verdict.judgedOn !== commit)?.judgedOn;
+  return [`✅ Proven before, for ${earlier ? `${short(earlier)}, since which only the base branch was merged in` : 'this same commit'}, and not judged again: ${rounds.join(', ')}.`];
 }
 
 export function evidenceBody(record, claims, files, verdicts = []) {
@@ -341,7 +346,7 @@ export function evidenceBody(record, claims, files, verdicts = []) {
     const links = files.filter((file) => file.id === claim.id).map((file) => `[${file.name} from ${file.job}](${file.url})`);
     return `| ${proven ? '✅' : '❌'} | \`${claim.id}\` (${inCell(labelOf(claim))}): ${inCell(claim.text)} | ${inCell(why)} ${links.join(', ')} |`;
   });
-  const shown = [`${EVIDENCE_HEADING}${name} (${effort}) judged ${short(record.commit)}`, ['| | Claim | What the files from CI show |', '|---|---|---|', ...rows].join('\n'), ...provenBefore(claims, verdicts)];
+  const shown = [`${EVIDENCE_HEADING}${name} (${effort}) judged ${short(record.commit)}`, ['| | Claim | What the files from CI show |', '|---|---|---|', ...rows].join('\n'), ...provenBefore(claims, verdicts, record.commit)];
   return bodyWith(shown.join('\n\n'), encode(record, 'evidence'));
 }
 
@@ -369,6 +374,7 @@ export function bodyFor(record) {
 
 function tell(number, result) {
   console.log(result.description);
+  if (result.carried) console.log(`The gate on GitHub proves that by itself. If the status there says something else, let it look again: gh workflow run ai-review.yml -f pr=${String(number)}`);
   for (const finding of result.blocking)
     console.log(`\n${finding.id} (${finding.level})${finding.file ? ` ${finding.file}:${String(finding.line)}` : ''}: ${finding.title}${finding.why ? `\n  Why: ${finding.why}\n  Fix: ${finding.fix}` : `\n  ${finding.url}`}`);
   const unproven = result.blocking.filter((finding) => finding.level === 'claim');
@@ -401,7 +407,8 @@ function proofFor(repo, pr, evidence) {
   if (unread.length > 0 && unjudged.length === 0 && verdicts.every((verdict) => verdict.settled))
     return { wait: `⚠️ Every claim is proven, but not all the files can be read now, so a newer one could be missed:\n- ${unread.join('\n- ')}` };
   if (unread.length > 0) return { wait: `❌ Not all the evidence for ${head} can be read, so nothing is judged. Put this right, then run ${run} again:\n- ${unread.join('\n- ')}` };
-  const again = verdicts.filter((verdict) => toJudgeAgain(verdict, files, replaced)).map((verdict) => verdict.claim);
+  const provenAtTheCarried = (verdict) => verdict.settled && verdict.judgedOn !== pr.head.sha;
+  const again = verdicts.filter((verdict) => !provenAtTheCarried(verdict) && toJudgeAgain(verdict, files, replaced)).map((verdict) => verdict.claim);
   const nothingFor = missing.filter((claim) => unjudged.includes(claim));
   const next = claims.filter((claim) => again.includes(claim) || (nothingFor.length === 0 && unjudged.includes(claim)));
   const names = nothingFor.map((claim) => `${claim.id} (${wantedFor(claim)})`).join(', ');
@@ -411,7 +418,7 @@ function proofFor(repo, pr, evidence) {
 }
 
 function readNow(repo, number) {
-  const read = readPullRequest(repo, number);
+  const read = withCarried(readPullRequest(repo, number), (pr, use) => withGitAlone(repo, pr, use), log);
   return { pr: read.pr, result: judge(read), endings: endingsIn(read.comments, number) };
 }
 

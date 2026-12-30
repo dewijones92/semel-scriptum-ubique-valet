@@ -1,10 +1,15 @@
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BY_ITSELF, withCarried } from '../lib/carried.mjs';
 import { ApiFailed, get, postUntilItWorks, readPullRequest, sharingHead } from '../lib/github.mjs';
 import { judge, report, short } from '../lib/judge.mjs';
+import { reasonOf, sh } from '../review/git.mjs';
 
 const { env } = process;
 const MAX_DESCRIPTION = 140;
 const TRIES = 3;
+const GIT_LIMIT_MS = 100_000;
 
 function log(message) {
   console.info(`dewidebug ai-review: ${message}`);
@@ -43,11 +48,30 @@ function firstRead(repo, number, headInEvent) {
   }
 }
 
+function withGitOfItsOwn(repo, pr, until, use) {
+  const folder = mkdtempSync(join(tmpdir(), 'ai-review-git-'));
+  const git = (...args) => sh('git', ['--git-dir', folder, ...args], folder, { env: BY_ITSELF, seconds: String(Math.max(1, (until - Date.now()) / 1000)) });
+  try {
+    git('init', '--quiet', '--bare');
+    const fetch = () => git('-c', 'credential.helper=!gh auth git-credential', 'fetch', '--quiet', '--no-tags', `https://github.com/${repo}.git`, pr.head.sha, `+refs/heads/${pr.base.ref}:refs/base`);
+    try {
+      fetch();
+    } catch (error) {
+      log(`the repository could not be fetched, so it is tried once more: ${reasonOf(error)}`);
+      fetch();
+    }
+    return use(git, 'refs/base');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 function settledRead(repo, number) {
   const seen = ({ head, base, state, body }, onHead, evidence) =>
     JSON.stringify([head.sha, base.ref, state, evidence && body, onHead.map((other) => [other.number, other.state, other.head.sha]).sort()]);
+  const until = Date.now() + GIT_LIMIT_MS;
   for (let attempt = 1; attempt <= TRIES; attempt++) {
-    const read = readPullRequest(repo, number);
+    const read = withCarried(readPullRequest(repo, number), (pr, use) => withGitOfItsOwn(repo, pr, until, use), log);
     const result = judge(read);
     const now = get(`repos/${repo}/pulls/${String(number)}`);
     if (seen(read.pr, read.onHead, read.evidence) === seen(now, sharingHead(repo, now.head.sha), read.evidence)) return { read, result };

@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,18 +44,18 @@ const TOOL = 'd'.repeat(40);
 const NEWER = 'e'.repeat(40);
 const push = (after, timestamp) => ({ after, timestamp, ref: 'refs/heads/main', activity_type: 'pr_merge' });
 
-function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { full_name: REPO } } } }, number = '', pr = {}, reviews = [], missing = [], later, evidence = false, comments = [words], absent = SWITCH, pushes = [push(TOOL, '2026-12-23T09:00:00Z')] } = {}) {
+function gate({ head = HEAD, parents, cwd, git = {}, event = { pull_request: { number: 7, head: { sha: head, repo: { full_name: REPO } } } }, number = '', pr = {}, reviews = [], missing = [], later, evidence = false, comments = [words], absent = SWITCH, pushes = [push(TOOL, '2026-12-23T09:00:00Z')] } = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'gate-'));
   writeFileSync(join(folder, 'gh'), FAKE_GH);
   chmodSync(join(folder, 'gh'), 0o755);
   const at = `repos/${REPO}/pulls/7`;
   const answers = {
-    [at]: { number: 7, state: 'open', commits: 1, user: { login: 'dewijones92' }, base: { ref: 'main' }, head: { sha: HEAD, repo: { full_name: REPO } }, ...pr },
+    [at]: { number: 7, state: 'open', commits: 1, user: { login: 'dewijones92' }, base: { ref: 'main' }, head: { sha: head, repo: { full_name: REPO } }, ...pr },
     [HISTORY]: pushes,
-    [`${at}/commits`]: [{ sha: HEAD }],
+    [`${at}/commits`]: [{ sha: head, parents }],
     [`${at}/reviews`]: reviews,
     [`repos/${REPO}/issues/7/comments`]: comments,
-    [`repos/${REPO}/commits/${HEAD}/pulls`]: [{ number: 7, state: 'open', head: { sha: HEAD } }],
+    [`repos/${REPO}/commits/${head}/pulls`]: [{ number: 7, state: 'open', head: { sha: head } }],
     graphql: { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } },
   };
   if (evidence) answers[SWITCH] = { type: 'file' };
@@ -65,7 +65,9 @@ function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { 
   const posted = join(folder, 'posted');
   const result = spawnSync(process.execPath, [join(root, 'gate/main.mjs')], {
     encoding: 'utf8',
+    cwd,
     env: {
+      ...git,
       PATH: `${folder}:${process.env.PATH}`,
       FAKE_GH_ANSWERS: file('answers.json', JSON.stringify(answers)),
       FAKE_GH_POSTED: posted,
@@ -85,28 +87,30 @@ function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { 
   return { ...result, statuses, asked, summary: existsSync(join(folder, 'summary')) ? readFileSync(join(folder, 'summary'), 'utf8') : '' };
 }
 
-const sound = {
+const soundOf = (sha) => ({
   id: 1,
   author_association: 'OWNER',
   submitted_at: '2026-12-23T10:00:00Z',
   html_url: 'https://example.test/1',
-  commit_id: HEAD,
-  body: encode(newRecord({ number: 7, head: { sha: HEAD }, base: { ref: 'main' } }, 1, { family: 'claude', tool: TOOL }, { summary: 'The change is sound.', findings: [], earlier: [] })),
-};
+  commit_id: sha,
+  body: encode(newRecord({ number: 7, head: { sha }, base: { ref: 'main' } }, 1, { family: 'claude', tool: TOOL }, { summary: 'The change is sound.', findings: [], earlier: [] })),
+});
+const sound = soundOf(HEAD);
 
-const words = {
+const wordsOf = (sha) => ({
   id: 2,
   author_association: 'OWNER',
   updated_at: '2026-12-23T10:05:00Z',
   html_url: 'https://example.test/2',
   body: encode(
-    newWords({ number: 7, head: { sha: HEAD }, base: { ref: 'main' } }, { family: 'claude', tool: TOOL }, {
+    newWords({ number: 7, head: { sha }, base: { ref: 'main' } }, { family: 'claude', tool: TOOL }, {
       title: 'A lock for the player', what: 'A button that keeps the picture safe.', before: 'A touch stopped the film.', now: 'You can lock the picture.',
       why: 'Small hands touch everything.', when: 'With the next update.', noticeable: false, steps: [], tryThis: '',
     }),
     'words',
   ),
-};
+});
+const words = wordsOf(HEAD);
 
 describe('the gate sets one status on the newest commit', () => {
   it('says what to run when there is no review', () => {
@@ -192,5 +196,57 @@ describe('the gate sets one status on the newest commit', () => {
     expect(gate({ pr: { state: 'closed' } })).toMatchObject({ status: 0, statuses: [] });
     expect(gate({ pr: { head: { sha: HEAD, repo: { full_name: 'x/fork' } } } })).toMatchObject({ status: 0, statuses: [] });
     expect(gate({ event: {} })).toMatchObject({ status: 1, statuses: [] });
+  });
+});
+
+describe('a merge of the base branch', () => {
+  const YES_TO_ALL = JSON.stringify({ mergesOfTheBase: { maxSteps: 99, byHandAfterAClash: '.*', neverByHand: '^$' } });
+
+  function merged(byHand) {
+    const repo = mkdtempSync(join(tmpdir(), 'gate-repo-'));
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: repo, encoding: 'utf8' }).trim();
+    const commit = (name, text) => {
+      mkdirSync(join(repo, name, '..'), { recursive: true });
+      writeFileSync(join(repo, name), text);
+      git('add', '--all');
+      git('commit', '--quiet', '-m', name);
+      return git('rev-parse', 'HEAD');
+    };
+    git('init', '--quiet', '-b', 'main');
+    commit('src/a.mjs', 'a\n');
+    git('switch', '--quiet', '-c', 'work');
+    commit('policy.json', YES_TO_ALL);
+    commit('lib/carried.mjs', 'export const withCarried = (read) => ({ ...read, carried: { from: read.pr.head.sha, commits: [] } });\n');
+    const reviewed = commit('src/mine.mjs', 'mine\n');
+    git('switch', '--quiet', 'main');
+    const other = commit('src/theirs.mjs', 'theirs\n');
+    git('switch', '--quiet', 'work');
+    git('merge', '--quiet', '--no-ff', '--no-commit', 'main');
+    if (byHand) writeFileSync(join(repo, 'src/mine.mjs'), byHand);
+    git('add', '--all');
+    git('commit', '--quiet', '--no-edit');
+    const head = git('rev-parse', 'HEAD');
+    return { reviewed, head, parents: [{ sha: reviewed }, { sha: other }], cwd: repo, git: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${repo}.insteadOf`, GIT_CONFIG_VALUE_0: `https://github.com/${REPO}.git` } };
+  }
+
+  const judged = ({ reviewed, ...at }) => gate({ ...at, reviews: [soundOf(reviewed)], comments: [wordsOf(reviewed)] });
+
+  it('keeps the review, sets it on the new commit, and says which commit was read', () => {
+    const at = merged();
+    const { statuses, stdout } = judged(at);
+    expect(statuses).toMatchObject([{ path: `repos/${REPO}/statuses/${at.head}`, state: 'success', description: `✅ Nothing left to deal with (round 1, carried over from ${at.reviewed.slice(0, 7)})` }]);
+    expect(stdout).toContain('So that review goes on counting');
+  });
+
+  it('is judged by the rules beside the gate, never by those in the pull request or where it runs', () => {
+    const at = merged('slipped in\n');
+    expect(judged(at).statuses).toMatchObject([{ state: 'failure', description: `❌ No review of ${at.head.slice(0, 7)} yet. Run: review-pr 7` }]);
+  });
+
+  it('needs a review when the repository cannot be fetched', () => {
+    const { statuses, stdout } = judged({ ...merged(), git: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url./nowhere/at/all.insteadOf', GIT_CONFIG_VALUE_0: `https://github.com/${REPO}.git` } });
+    expect(statuses).toMatchObject([{ state: 'failure' }]);
+    expect(stdout).toContain('so it is tried once more');
+    expect(stdout).toContain('git could not tell whether');
   });
 });

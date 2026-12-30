@@ -75,6 +75,7 @@ else if (path.endsWith('/evidence.json') && !world.evidence) {
 } else console.log(JSON.stringify(path === 'graphql' ? { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }
   : path.endsWith('/reviews') ? world.reviews
   : path.endsWith('/comments') ? world.comments
+  : path.endsWith('/commits') ? world.commits ?? []
   : path.endsWith('/artifacts') ? { artifacts: world.artifacts }
   : path.endsWith('/runs') ? { workflow_runs: world.runs }
   : path.endsWith('/jobs') ? { jobs: world.jobs ?? [] }
@@ -220,6 +221,62 @@ function storedZip(...names) {
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, ...centrals, end]).toString('base64');
 }
+
+describe('a merge of the base branch', () => {
+  function takeInMain(byHand) {
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: process.env.FAKE_REPO, encoding: 'utf8' }).trim();
+    const first = world.pr.head.sha;
+    writeFileSync(join(process.env.FAKE_REPO, 'theirs.txt'), 'theirs\n');
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'theirs');
+    const second = git('rev-parse', 'HEAD');
+    git('switch', '--quiet', 'work');
+    git('merge', '--quiet', '--no-ff', '--no-commit', 'main');
+    if (byHand) writeFileSync(join(process.env.FAKE_REPO, 'a.txt'), byHand);
+    git('add', '.');
+    git('commit', '--quiet', '--no-edit');
+    const sha = git('rev-parse', 'HEAD');
+    git('update-ref', 'refs/pull/7/head', sha);
+    git('switch', '--quiet', 'main');
+    save({ pr: { ...world.pr, head: { ...world.pr.head, sha } }, commits: [{ sha, parents: [{ sha: first }, { sha: second }] }], runs: world.runs.map((run) => ({ ...run, id: 2, head_sha: sha })), artifacts: world.artifacts.map((artifact) => ({ ...artifact, id: 11 })) });
+    return { first, sha };
+  }
+
+  it('needs no new look, no new judgement of the claims and no new ending', async () => {
+    await reviewPr('--wait');
+    const before = [everyAsked().length, comments().length, reviews().length];
+    const { first } = takeInMain();
+    expect(await reviewPr('--wait')).toContain(`✅ Nothing left to deal with (round 1, 1 claim proven, carried over from ${first.slice(0, 7)})`);
+    expect([everyAsked().length, comments().length, reviews().length]).toEqual(before);
+  });
+
+  it('gets the claims judged on the new commit that were not judged before', async () => {
+    await reviewPr();
+    const { first, sha } = takeInMain();
+    expect(await reviewPr('--wait')).toContain('1 claim proven, carried over from');
+    expect(comments().at(-1).body).toContain(`about ${sha.slice(0, 7)}, after the review of ${first.slice(0, 7)}, since which only the base branch was merged in. It is not a review.`);
+    expect(asked()).toHaveLength(2);
+    expect(asked()[1].picture).toBe(PNG);
+    expect(reviews().at(-1).commit_id).toBe(sha);
+  });
+
+  it('is looked at when somebody asks for it, as a change and not as the same commit', async () => {
+    await reviewPr('--wait');
+    takeInMain();
+    const { sha } = world.pr.head;
+    expect(await reviewPr('--again')).toContain(`1 claim not judged for ${sha.slice(0, 7)} yet`);
+    expect(asked().at(-1)).toMatchObject({ change: true, again: false });
+    expect(asked()).toHaveLength(3);
+  });
+
+  it('is reviewed when code was changed by hand in it', async () => {
+    await reviewPr('--wait');
+    takeInMain('slipped in\n');
+    await reviewPr();
+    expect(asked()).toHaveLength(3);
+    expect(asked().at(-1).request).toContain('# Round 2');
+  });
+});
 
 describe('review-pr does whatever is next', () => {
   it('reviews the code, then judges the claims with their files, then has nothing left to do', async () => {

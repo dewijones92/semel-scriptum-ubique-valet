@@ -33,11 +33,12 @@ export function tidied(form) {
   return Object.fromEntries(Object.entries(form).map(([name, value]) => [name, withoutEscapes(value)]));
 }
 
-export function wordsBody({ form, commit, reviewer }, merged = false) {
+export function wordsBody({ form, commit, reviewer }, merged = false, readAt = null) {
   const { title, what, before, now, why, when, noticeable, steps, tryThis } = form;
   const where = noticeable
     ? [steps.map((step, index) => `${String(index + 1)}. ${plain(step)}`).join('\n'), `🧪 **Try this:** ${plain(tryThis)}`]
     : ['🙈 Nowhere. You will not notice this one: only those who build it do.'];
+  const review = readAt ? `the review of ${short(readAt)}, since which only the base branch was merged in` : 'the review';
   return [
     `${WORDS_HEADING}${plain(title)}`,
     plain(what),
@@ -47,6 +48,6 @@ export function wordsBody({ form, commit, reviewer }, merged = false) {
     `📅 **When:** ${plain(when)}`,
     '### 👉 Where to find it',
     ...where,
-    `<sub>Written by ${policy.reviewers[reviewer.family].name} about ${short(commit)}, after ${merged ? 'it was merged' : 'the review'}. It is not a review.</sub>`,
+    `<sub>Written by ${policy.reviewers[reviewer.family].name} about ${short(commit)}, after ${merged ? 'it was merged' : review}. It is not a review.</sub>`,
   ].join('\n\n');
 }

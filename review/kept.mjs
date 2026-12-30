@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { BY_ITSELF } from '../lib/carried.mjs';
 import { policy } from '../lib/form.mjs';
 import { short } from '../lib/judge.mjs';
 import { gitIn, onceMoreWhenLate, reasonOf, sh, wasLate } from './git.mjs';
@@ -50,12 +51,13 @@ function needsFlock() {
   }
 }
 
-function isSound(git) {
+function isDamaged(kept) {
   try {
-    git('fsck', '--no-dangling', '--no-progress');
-    return true;
+    sh('git', ['--git-dir', kept, 'fsck', '--no-dangling', '--no-progress']);
+    return false;
   } catch (error) {
-    if (wasLate(error)) throw error;
+    if (!wasLate(error)) return failedInGit(error);
+    log(`that is not known, because ${error.message}`);
     return false;
   }
 }
@@ -72,11 +74,14 @@ export function changeIn(git, from, to) {
 
 const gitOf = (kept) => gitIn(undefined, { before: ['--git-dir', kept] });
 
+const IF_FREE = ['--nonblock', '--conflict-exit-code', TAKEN];
+const underTheLock = (kept, ...how) => ['--no-fork', ...how, `${kept}.lock`, 'git', '--git-dir', kept];
+
 function aloneIn(kept, settings) {
-  const locked = (...how) => gitIn(undefined, { command: 'flock', before: ['--no-fork', ...how, `${kept}.lock`, 'git', '--git-dir', kept, ...settings] });
+  const locked = (...how) => gitIn(undefined, { command: 'flock', before: [...underTheLock(kept, ...how), ...settings] });
   return (...args) => {
     try {
-      return locked('--nonblock', '--conflict-exit-code', TAKEN)(...args);
+      return locked(...IF_FREE)(...args);
     } catch (error) {
       if (String(error.status) !== TAKEN) throw error;
       log(`another review is at work in ${kept}, so this one waits for it`);
@@ -96,6 +101,10 @@ function openCopy(repo, pr, kept) {
   return { git, fetch, start, newest: DEFAULT, putTree: (code) => putTree({ alone, code, sha: pr.head.sha }) };
 }
 
+export function withGitAlone(repo, pr, use) {
+  return withCopy(repo, pr, () => use(gitIn(undefined, { before: ['--git-dir', placeOf(repo)], env: BY_ITSELF }), `${BASE}${pr.base.ref}`));
+}
+
 const failedInGit = (error) => typeof error.status === 'number';
 
 export function withCopy(repo, pr, use) {
@@ -111,11 +120,16 @@ export function withCopy(repo, pr, use) {
     return use(openCopy(repo, pr, kept));
   } catch (error) {
     if (!found || !failedInGit(error)) throw error;
-    if (isSound(gitOf(kept))) log(`git failed for ${repo}, so it is tried once more: ${reasonOf(error)}`);
-    else {
-      log(`the kept copy of ${repo} is damaged, so it is made anew: ${reasonOf(error)}`);
-      makeIt();
+    log(`git failed for ${repo}, so it is tried once more: ${reasonOf(error)}`);
+    try {
+      return use(openCopy(repo, pr, kept));
+    } catch (again) {
+      if (!failedInGit(again)) throw again;
+      log('it failed again, so it looks whether the kept copy is damaged, which can take a while');
+      if (!isDamaged(kept)) throw again;
     }
+    log(`the kept copy of ${repo} is damaged, so it is made anew`);
+    makeIt();
     return use(openCopy(repo, pr, kept));
   }
 }
@@ -124,9 +138,12 @@ export function tidy(repo) {
   const kept = placeOf(repo);
   if (!existsSync(kept)) return;
   try {
-    aloneIn(kept, ['-c', 'gc.autoDetach=false'])('gc', '--auto', '--quiet');
+    clearWhatWasLeft(dirname(kept));
+    log(`tidies the kept copy of ${repo}, if it needs it`);
+    sh('flock', [...underTheLock(kept, ...IF_FREE), '-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet']);
   } catch (error) {
-    log(`the kept copy of ${repo} could not be tidied, which does no harm: ${reasonOf(error)}`);
+    if (String(error.status) === TAKEN) log('another review is at work in it, so it is tidied another time');
+    else log(`the kept copy of ${repo} could not be tidied, which does no harm: ${reasonOf(error)}`);
   }
 }
 
