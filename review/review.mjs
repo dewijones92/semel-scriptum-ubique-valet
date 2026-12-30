@@ -6,7 +6,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { labelOf, lineOf, textOf, wantedFor } from '../lib/evidence.mjs';
-import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, newRecordOfClaims, newWords, policy, problems, withoutMarkers, wordsSchema } from '../lib/form.mjs';
+import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, newRecordOfClaims, newWords, policy, problems, twiceSchema, withoutMarkers, wordsSchema } from '../lib/form.mjs';
 import { ApiFailed, changeIfThere, get, postOnce, readPullRequest } from '../lib/github.mjs';
 import { commentToEdit, inCell, judge, plain, sawTheCode, short } from '../lib/judge.mjs';
 import { checkBeside } from '../settings/beside.mjs';
@@ -14,7 +14,8 @@ import { tellSettings } from '../settings/command.mjs';
 import { log } from './log.mjs';
 import { newestTool } from './newest.mjs';
 import { ciNow, findProof } from './proof.mjs';
-import { askReviewer, familyFrom, stopReviewer } from './reviewers.mjs';
+import { askReviewer, familyFrom, stopReviewers } from './reviewers.mjs';
+import { addedLines, bothLooks, withNote, wrongTwice } from './twice.mjs';
 import { wordsBody, wrongWords } from './words.mjs';
 
 const TRIES = 2;
@@ -170,16 +171,20 @@ export function wrongClaims(form, claims, files) {
   return [...onceEach(form.claims, claims.map((claim) => claim.id), 'form.claims', 'claims.md'), ...withoutFile.map(({ id }) => `form.claims: ${id} has no file, so it is not proven`)];
 }
 
-export function wrongPlaces(form, code) {
+function wrongPlacesIn(findings, code, part = '') {
   const root = realpathSync(code);
-  return form.findings.flatMap(({ file, line }, index) => {
+  return findings.flatMap(({ file, line }, index) => {
     const named = join(root, normalize(file));
     const path = existsSync(named) ? realpathSync(named) : '';
     if (!named.startsWith(`${root}/`) || !path.startsWith(`${root}/`) || !statSync(path).isFile())
-      return [`form.findings[${String(index)}].file: there is no ${file} under code/`];
+      return [`form.findings[${String(index)}]${part}.file: there is no ${file} under code/`];
     const lines = readFileSync(path, 'utf8').split('\n').length;
-    return line <= lines ? [] : [`form.findings[${String(index)}].line: ${file} has only ${String(lines)} lines`];
+    return line <= lines ? [] : [`form.findings[${String(index)}]${part}.line: ${file} has only ${String(lines)} lines`];
   });
+}
+
+export function wrongPlaces(form, code) {
+  return wrongPlacesIn(form.findings, code);
 }
 
 export function promptFrom(name) {
@@ -193,6 +198,7 @@ function codeReview({ repo, pr, before, by, folder }) {
     kind: 'review',
     what: `the code, round ${String(round)}`,
     prompt: 'prompt.md',
+    searchesTwice: !before.rounds.some(sawTheCode),
     schema: formSchema,
     prepare: () => prepare(repo, pr, before, folder),
     wrongIn: (form) => [...wrongPlaces(form, join(folder, 'code')), ...wrongEarlier(form, before.findings)],
@@ -202,11 +208,24 @@ function codeReview({ repo, pr, before, by, folder }) {
   };
 }
 
+function twiceLook(folder) {
+  const read = () => readFileSync(join(folder, 'change.diff'), 'utf8');
+  return {
+    kind: 'twice',
+    prompt: 'twice.md',
+    schema: twiceSchema,
+    adds: () => addedLines(read()),
+    wrongIn: (form) => wrongTwice(form, read(), (places, part) => wrongPlacesIn(places, join(folder, 'code'), part)),
+    recordOf: (form) => form,
+  };
+}
+
 function claimsReview(context) {
   const { repo, pr, before, by, folder } = context;
   const round = before.rounds.length + 1;
   return {
     ...codeReview(context),
+    searchesTwice: false,
     what: `only the claims, round ${String(round)}, because the code of this commit was reviewed before`,
     prompt: 'claims-only.md',
     prepare: () => prepareClaims(repo, pr, before, folder),
@@ -265,6 +284,33 @@ async function fillIn(job, family, folder) {
   }
   if (job.showRefused && refused) console.log(`\nThis was refused, and is not posted:\n${refused}`);
   throw new Error('no usable review, so nothing was posted');
+}
+
+async function fillInWithTwice(job, family, folder) {
+  const { fromAddedLines } = policy.twice;
+  const second = twiceLook(folder);
+  const adds = second.adds();
+  if (adds < fromAddedLines) {
+    log(`it adds ${String(adds)} lines of code, under ${String(fromAddedLines)}, so nobody looks for things that are built twice`);
+    return fillIn(job, family, folder);
+  }
+  log(`it adds ${String(adds)} lines of code, so a second look beside it searches for things that are built twice`);
+  const beside = fillIn(second, family, folder).catch((error) => ({ failed: error.message }));
+  const record = await fillIn(job, family, folder).catch((error) => {
+    stopReviewers();
+    throw error;
+  });
+  const twice = await beside;
+  if (twice.failed) {
+    log(`the look for things built twice failed, so the review goes without it: ${twice.failed}`);
+    return job.recordOf(withNote(record.form, 'The look for things that are built twice failed.'));
+  }
+  const form = bothLooks(record.form, twice);
+  log(`things built twice: ${String(twice.findings.length)} found, ${String(form.findings.length - record.form.findings.length)} of them not in the other look`);
+  const both = job.recordOf(withNote(form, twice.findings.length > 0 ? 'It was also searched for things that are built twice.' : 'Nothing in it is built twice, as far as a search of the project shows.'));
+  if (encode(both).length <= MAX_FORM) return both;
+  log('with those the form is too long to post, so they are left out');
+  return record;
 }
 
 function bodyWith(shown, form) {
@@ -395,7 +441,7 @@ function openSession({ repo, number, sha, family, tool, dryRun }) {
   let folder = null;
   const removeFolder = () => folder && rmSync(folder, { recursive: true, force: true });
   const onSignal = (signal) => {
-    stopReviewer();
+    stopReviewers();
     settings.stop();
     removeFolder();
     process.exit(SIGNALS[signal]);
@@ -414,7 +460,7 @@ function openSession({ repo, number, sha, family, tool, dryRun }) {
       job.prepare();
       log(`${name} (${effort}) is at work on ${repo}#${String(number)} at ${short(then.pr.head.sha)}: ${job.what}. This takes a few minutes`);
       const started = Date.now();
-      const record = await fillIn(job, family, folder);
+      const record = await (job.searchesTwice ? fillInWithTwice : fillIn)(job, family, folder);
       log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s`);
       if (dryRun) return void console.log(job.bodyOf(record));
       const now = readNow(repo, number);

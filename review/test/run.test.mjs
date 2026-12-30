@@ -101,6 +101,12 @@ if (prompt.startsWith('# Tell people')) {
   process.exit(0);
 }
 const wanted = existsSync('request.md') ? readFileSync('request.md', 'utf8') : '';
+if (prompt.startsWith('# Look for things that are built twice')) {
+  const { twice = [] } = world;
+  const findings = twice === 'fails' ? [] : twice.map((one) => ({ severity: 'major', file: 'b.mjs', line: 2, existing: { file: 'a.txt', line: 1 }, title: 'The counting exists twice', why: 'A fix would be forgotten in one of them.', fix: 'Share it.', ...one }));
+  console.log(JSON.stringify(twice === 'fails' ? { is_error: true, result: 'Out of usage' } : { is_error: false, structured_output: { findings } }));
+  process.exit(0);
+}
 const found = looks[reviews.length] ?? [];
 if (found === 'fails') {
   console.log(JSON.stringify({ is_error: true, result: 'Out of usage' }));
@@ -131,7 +137,9 @@ function save(over) {
 const reviews = () => JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8')).reviews;
 const everyAsked = () => (existsSync(process.env.FAKE_ASKED) ? readFileSync(process.env.FAKE_ASKED, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
 const isForWords = ({ prompt }) => prompt.startsWith('# Tell people');
-const asked = () => everyAsked().filter((one) => !isForWords(one));
+const isForTwice = ({ prompt }) => prompt.startsWith('# Look for things that are built twice');
+const asked = () => everyAsked().filter((one) => !isForWords(one) && !isForTwice(one));
+const askedForTwice = () => everyAsked().filter(isForTwice);
 const askedForWords = () => everyAsked().filter(isForWords);
 const comments = () => JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8')).comments;
 
@@ -492,6 +500,59 @@ describe('the first review looks until it finds nothing serious', () => {
     expect(asked()).toHaveLength(1);
     expect(reviews()).toEqual([]);
   });
+});
+
+describe('the look for things that are built twice', () => {
+  beforeEach(() => {
+    const cwd = process.env.FAKE_REPO;
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd, encoding: 'utf8' }).trim();
+    git('switch', '--quiet', 'work');
+    writeFileSync(join(cwd, 'b.mjs'), Array.from({ length: policy.twice.fromAddedLines }, (_, index) => `count(${String(index)});\n`).join(''));
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'b');
+    git('update-ref', 'refs/pull/7/head', 'HEAD');
+    const sha = git('rev-parse', 'HEAD');
+    git('switch', '--quiet', 'main');
+    save({ evidence: false, pr: { ...world.pr, head: { ...world.pr.head, sha } }, runs: world.runs.map((one) => ({ ...one, head_sha: sha })) });
+  });
+
+  it('is made beside the first look only, and its findings are in the same round', async () => {
+    save({ looks: [['minor'], ['minor']], twice: [{}] });
+    const told = await reviewPr();
+    expect(told).toMatch(/r1#1 \(medium\) b\.mjs:2: ♻️ The counting exists twice[\s\S]*`a\.txt:1`[\s\S]*r1#2 \(low\)/);
+    expect(asked()).toHaveLength(2);
+    expect(askedForTwice()).toHaveLength(1);
+    expect(reviews()[0].body).toContain('searched for things that are built twice');
+    await reviewPr('--again');
+    expect(askedForTwice()).toHaveLength(1);
+  }, 30_000);
+
+  it('says that it found nothing', async () => {
+    expect(await reviewPr()).toContain('✅ Nothing left');
+    expect(reviews()[0].body).toContain('Nothing in it is built twice');
+  }, 30_000);
+
+  it('never stops the review when it fails or names a place that is not there', async () => {
+    for (const twice of ['fails', [{ existing: { file: 'nowhere.mjs', line: 1 } }]]) {
+      save({ twice, reviews: [], comments: [] });
+      expect(await reviewPr()).toContain('✅ Nothing left');
+      expect(reviews()[0].body).toContain('The look for things that are built twice failed');
+    }
+    expect(askedForTwice().at(-1).prompt).toContain('form.findings[0].existing.file: there is no nowhere.mjs under code/');
+  }, 30_000);
+
+  it('ends with the review when that one fails', async () => {
+    save({ looks: ['fails'], twice: [{}] });
+    await expect(reviewPr()).rejects.toThrow('no usable review');
+    expect(reviews()).toEqual([]);
+  }, 30_000);
+
+  it('is left out when the change adds little code', async () => {
+    const sha = execFileSync('git', ['rev-parse', 'work~1'], { cwd: process.env.FAKE_REPO, encoding: 'utf8' }).trim();
+    save({ pr: { ...world.pr, head: { ...world.pr.head, sha } } });
+    expect(await reviewPr()).toContain('✅ Nothing left');
+    expect(askedForTwice()).toHaveLength(0);
+  }, 30_000);
 });
 
 describe('the ending in plain words', () => {
