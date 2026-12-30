@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { policy } from '../lib/form.mjs';
+import { log } from './log.mjs';
 
 const NEVER = ['command(*)', 'write_file(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'];
 
@@ -23,12 +24,17 @@ function denyRules(folder) {
   return file;
 }
 
+const READS = [
+  ...['--tools', 'Read,Grep,Glob,WebSearch,WebFetch'],
+  ...['--allowedTools', 'WebSearch,WebFetch'],
+];
+const ONLY_WRITES = ['--tools', '', '--system-prompt', 'You write one short text for people, from what you are given, and answer at once with the form.'];
+
 const REVIEWERS = {
   claude: {
     command: 'claude',
-    args: ({ model, effort }, { schema }) => [
-      ...['--print', '--restricted', '--strict-mcp-config', '--no-session-persistence', '--tools', 'Read,Grep,Glob,WebSearch,WebFetch'],
-      ...['--allowedTools', 'WebSearch,WebFetch'],
+    args: ({ model, effort }, { schema, withoutTools }) => [
+      ...['--print', '--restricted', '--strict-mcp-config', '--no-session-persistence', ...(withoutTools ? ONLY_WRITES : READS)],
       ...['--model', model, '--effort', effort, '--output-format', 'json', '--json-schema', schema],
     ],
     forget: () => undefined,
@@ -76,6 +82,18 @@ export function formFrom(answer) {
   return answer.structured_output;
 }
 
+export class TooLate extends Error {}
+
+export function costOf({ num_turns: turns, usage = {} }, ms) {
+  const { input_tokens: fresh = 0, cache_creation_input_tokens: kept = 0, cache_read_input_tokens: again = 0, output_tokens: out = 0 } = usage;
+  const read = fresh + kept + again;
+  return [
+    ...(turns ? [`${String(turns)} turn${turns === 1 ? '' : 's'}`] : []),
+    ...(read + out > 0 ? [`${String(read)} tokens in (${String(again)} of them from the cache)`, `${String(out)} tokens out`] : []),
+    `${String(Math.round(ms / 1000))}s`,
+  ].join(', ');
+}
+
 function outputOf(command, args, { cwd, input, timeout }) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -99,7 +117,7 @@ function outputOf(command, args, { cwd, input, timeout }) {
       clearTimeout(timer);
       running.delete(child);
       const said = Buffer.concat(out).toString('utf8');
-      if (late) reject(new Error(`${command} took too long and was stopped`));
+      if (late) reject(new TooLate(`${command} took too long and was stopped`));
       else if (code !== 0 && !said.includes('{"'))
         reject(new Error(`${command} failed (${String(code)}): ${(Buffer.concat(err).toString('utf8') || said).trim().slice(0, 300)}`));
       else resolve(said);
@@ -108,12 +126,14 @@ function outputOf(command, args, { cwd, input, timeout }) {
   });
 }
 
-export async function askReviewer(family, { prompt, schema, folder, timeout }) {
-  if (timeout <= 0) throw new Error('there is no time left');
+export async function askReviewer(family, { prompt, schema, folder, timeout, effort, withoutTools = false }) {
+  if (timeout <= 0) throw new TooLate('there is no time left');
   const { command, args, forget } = REVIEWERS[family];
   const input = family === 'gemini' ? '' : prompt;
-  const asked = args(policy.reviewers[family], { schema: JSON.stringify(schema), folder, prompt });
+  const asked = args({ ...policy.reviewers[family], ...(effort && { effort }) }, { schema: JSON.stringify(schema), folder, prompt, withoutTools });
+  const started = Date.now();
   const answer = answerFrom(await outputOf(command, asked, { cwd: folder, input, timeout }));
+  log(`${command} took ${costOf(answer, Date.now() - started)}`);
   forget(answer);
   return formFrom(answer);
 }

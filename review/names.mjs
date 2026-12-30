@@ -1,0 +1,149 @@
+const RESOURCES = [':(glob)**/res/values/*.xml'];
+const CODE = ['kt', 'java', 'dart', 'swift', 'html', 'js', 'mjs', 'jsx', 'ts', 'tsx', 'vue', 'svelte', 'py', 'sh'];
+const WITH_WORDS_IN_IT = ['dart', 'html', 'js', 'mjs', 'jsx', 'ts', 'tsx', 'vue', 'svelte', 'py', 'sh'];
+const NOT_TESTS = ['**/test/**', '**/testFixtures/**', '**/*_test.*', '**/test_*', '**/tests/**', '**/androidTest/**', '**/__tests__/**', '**/*.test.*', '**/*.spec.*', '**/node_modules/**'].map((path) => `:(exclude,glob)${path}`);
+const TEST = /(?:^|\/)(?:\w*Test|tests?|testFixtures|__tests__)\/|(?:^|\/)test_[^/]*$|(?:\.test|\.spec|_test|Test)\.\w+$/;
+const KEY = '(R\\.(string|plurals)\\.|@string/)[A-Za-z0-9_]+';
+const ENTRY = /<(string|plurals)\b[^>]*?\bname="(\w+)"[^>]*>([\s\S]*?)<\/\1>/g;
+const LITERAL = /(["'`])((?:(?!\1)[^\\\n]|\\.){3,120})\1|>([^<>{}\n]{3,120})</g;
+const LIKE_A_TEXT = /^(?=.*\p{Ll})[\p{Lu}\p{Extended_Pictographic}]/u;
+const MAIN_PAGE = /^(?:destination|tab|nav)_/;
+const QUOTED = /[“”"„«]([^“”"„«»]+)[“”"»]/g;
+const MAX_NEAR = 15;
+const MAX_NAMES = 25;
+const NEAREST = 5;
+const SHARE_OF_ONE_FILE = 1 / 8;
+const TOO_LITTLE = 400;
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+const withoutTags = (text) => text.replace(/<\/?[a-z][^<>\n]*>/gi, ' ');
+
+export function asRead(text) {
+  return text
+    .replace(/&(?:#(\d+)|#x([0-9a-f]+)|(\w+));/gi, (all, decimal, hex, name) => (name ? ENTITIES[name] ?? all : String.fromCodePoint(Number.parseInt(decimal ?? hex, decimal ? 10 : 16))))
+    .replace(/\\u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(Number.parseInt(code, 16)))
+    .replace(/\\n/g, ' ')
+    .replace(/\\(["'@?])/g, '$1')
+    .replace(/’/g, "'")
+    .replace(/\.\.\./g, '…')
+    .replace(/\ufe0f/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function linesOf(git, args) {
+  try {
+    return git(...args).split('\n').filter(Boolean);
+  } catch (error) {
+    if (error.status === 1) return [];
+    throw error;
+  }
+}
+
+const everyLine = (git, sha, paths) => linesOf(git, ['grep', '-h', '-I', '-e', '', sha, '--', ...paths]).join('\n');
+
+function literalsIn(content) {
+  return [...content.matchAll(LITERAL)]
+    .flatMap(([, , quoted, between]) => (quoted?.includes('<') ? literalsIn(quoted) : [asRead(quoted ?? between)]))
+    .filter((text) => LIKE_A_TEXT.test(text));
+}
+
+export function namesOf(git, sha) {
+  const entries = [...everyLine(git, sha, RESOURCES).matchAll(ENTRY)].map(([, , key, inside]) => ({ key, text: asRead(withoutTags(inside)) })).filter(({ text }) => text);
+  const code = everyLine(git, sha, [...WITH_WORDS_IN_IT.map((kind) => `*.${kind}`), ...NOT_TESTS]);
+  const texts = [...new Set([...entries.map(({ text }) => text), ...literalsIn(code)])];
+  return { entries, texts, all: [...entries.map(({ text }) => text), asRead(code), asRead(withoutTags(code))].join('\n') };
+}
+
+function stands(name, all) {
+  if (!all.includes(name)) return false;
+  return new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(all);
+}
+
+function nearest(name, texts) {
+  const words = [...name.toLowerCase().matchAll(/[\p{L}\p{N}]{3,}/gu)].map(([word]) => word);
+  const near = (text) => words.filter((word) => text.toLowerCase().includes(word)).length;
+  return texts
+    .map((text) => ({ text, near: near(text) }))
+    .filter((one) => one.near > 0)
+    .sort((a, b) => b.near - a.near || a.text.length - b.text.length)
+    .slice(0, NEAREST)
+    .map(({ text }) => `“${text}”`);
+}
+
+export function wrongNames(form, { texts, all }) {
+  return Object.entries(form)
+    .flatMap(([field, value]) => [value].flat().map((text, index) => [Array.isArray(value) ? `${field}[${String(index)}]` : field, text]))
+    .filter(([, text]) => typeof text === 'string')
+    .flatMap(([field, text]) =>
+      [...text.matchAll(QUOTED)].flatMap(([, name]) => {
+        const said = asRead(name);
+        if (stands(said, all) || stands(said.replace(/[.,;:!?]+$/, ''), all)) return [];
+        const near = nearest(said, texts);
+        return [`form.${field} has “${name}” between quotes, and no text of the project says that letter for letter${near.length > 0 ? `. Near it: ${near.join(', ')}` : ''}. Take one that is there, or say it in your own words without quotes`];
+      }),
+    );
+}
+
+const nameOf = (path) => path.split('/').at(-1).replace(/\.\w+$/, '');
+const isCode = (path) => CODE.includes(path.split('.').at(-1)) && !TEST.test(path);
+
+function keysIn(git, sha, paths) {
+  if (paths.length === 0) return [];
+  return linesOf(git, ['grep', '-I', '-o', '-E', '-e', KEY, sha, '--', ...paths.map((path) => `:(literal)${path}`)]).map((line) => {
+    const [, path, key] = line.split(':');
+    return { path, key: key.split(/[./]/).at(-1) };
+  });
+}
+
+export function namesNear(git, sha, changed, { entries }, most) {
+  const known = new Map(entries.map(({ key, text }) => [key, text]));
+  const code = changed.filter(isCode);
+  const names = [...new Set(code.map(nameOf))].filter((name) => name.length > 4).slice(0, MAX_NAMES);
+  const near = names.length === 0 ? [] : linesOf(git, ['grep', '-l', '-I', '-w', '-F', ...names.flatMap((name) => ['-e', name]), sha, '--', ...CODE.map((kind) => `*.${kind}`), ...NOT_TESTS])
+    .map((line) => line.slice(line.indexOf(':') + 1))
+    .filter((path) => !changed.includes(path));
+  const keys = keysIn(git, sha, [...code, ...near]);
+  const readIn = (path) => keys.filter((one) => one.path === path).map(({ key }) => known.get(key));
+  const written = (path) => (WITH_WORDS_IN_IT.includes(path.split('.').at(-1)) ? literalsIn(everyLine(git, sha, [`:(literal)${path}`])) : []);
+  const groups = [
+    ['the main pages', entries.filter(({ key }) => MAIN_PAGE.test(key)).map(({ text }) => text)],
+    ...code.map((path) => [nameOf(path), [...readIn(path), ...written(path)]]),
+    ...near.map((path) => [`${nameOf(path)}, which uses it`, readIn(path)]).filter(([, texts]) => texts.length > 0).slice(0, MAX_NEAR),
+  ];
+  const told = new Set();
+  let left = most;
+  return groups.flatMap(([title, texts]) => {
+    const lines = [`In ${title}:`];
+    for (const text of texts) {
+      if (!text || told.has(text) || left < text.length + 3) continue;
+      told.add(text);
+      left -= text.length + 3;
+      lines.push(`- ${text}`);
+    }
+    return lines.length > 1 ? [lines.join('\n')] : [];
+  }).join('\n\n');
+}
+
+const rank = (path) => (TEST.test(path) ? 2 : /\.(?:md|txt|svg|lock)$/.test(path) ? 1 : 0);
+
+export function cutChange(diff, most) {
+  const files = diff.split(/^(?=diff --git )/m).filter(Boolean).map((text) => ({ text, path: /^diff --git .* b\/(.*)$/m.exec(text)?.[1] ?? '' }));
+  if (diff.length <= most) return { shown: diff, cut: [], left: [] };
+  const each = Math.floor(most * SHARE_OF_ONE_FILE);
+  const cut = [];
+  const left = [];
+  let room = most;
+  const shown = [...files].sort((a, b) => rank(a.path) - rank(b.path)).flatMap(({ text, path }) => {
+    const part = text.slice(0, Math.min(each, room));
+    if (part.length < Math.min(text.length, TOO_LITTLE)) {
+      left.push(path);
+      return [];
+    }
+    room -= part.length;
+    if (part.length < text.length) cut.push(path);
+    return [part.length < text.length ? `${part}\n[… the rest of ${path} is cut off]\n` : part];
+  });
+  return { shown: shown.join(''), cut, left };
+}

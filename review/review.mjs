@@ -1,27 +1,29 @@
-import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { labelOf, lineOf, textOf, wantedFor } from '../lib/evidence.mjs';
-import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, newRecordOfClaims, newWords, policy, problems, twiceSchema, withoutMarkers, wordsSchema } from '../lib/form.mjs';
-import { ApiFailed, changeIfThere, get, postOnce, readPullRequest } from '../lib/github.mjs';
-import { commentToEdit, inCell, judge, plain, sawTheCode, short } from '../lib/judge.mjs';
+import { labelOf, textOf, wantedFor } from '../lib/evidence.mjs';
+import { EVIDENCE_HEADING, HEADING, encode, evidenceSchema, formSchema, newJudgement, newRecord, newRecordOfClaims, newWords, policy, problems, twiceSchema, withoutMarkers, wordsEffort, wordsSchema } from '../lib/form.mjs';
+import { ApiFailed, get, postOnce, readPullRequest, remove } from '../lib/github.mjs';
+import { endingsIn, inCell, judge, plain, sawTheCode, short } from '../lib/judge.mjs';
 import { checkBeside } from '../settings/beside.mjs';
 import { tellSettings } from '../settings/command.mjs';
+import { reasonOf, sh } from './git.mjs';
+import { changeIn, keptCopy } from './kept.mjs';
 import { log } from './log.mjs';
+import { materialFor } from './material.mjs';
+import { wrongNames } from './names.mjs';
 import { newestTool } from './newest.mjs';
 import { ciNow, findProof } from './proof.mjs';
-import { askReviewer, familyFrom, stopReviewers } from './reviewers.mjs';
+import { TooLate, askReviewer, familyFrom, stopReviewers } from './reviewers.mjs';
 import { addedLines, bothLooks, withNote, wrongTwice } from './twice.mjs';
 import { tidied, wordsBody, wrongWords } from './words.mjs';
 
 const TRIES = 2;
 const MAX_BODY = 60_000;
 const MAX_FORM = 45_000;
-const GIT_TIMEOUT_MS = 180_000;
 const REVIEW_TIMEOUT_MS = 8 * 60_000;
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--wait] [--again | --explain] [--dry-run [--local]] [--any-author]\n   or: review-pr --settings [--repo owner/name | --all]';
@@ -29,10 +31,6 @@ const NOT_ON_MAIN = '0'.repeat(40);
 const OUTDATED = 'review-pr itself has a newer version now, so its last look does not count.';
 const ANOTHER = 'another review was posted';
 const NO_FILE = 'None: its job ran again and made none this time.';
-
-function sh(command, args, cwd) {
-  return execFileSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], timeout: GIT_TIMEOUT_MS }).trim();
-}
 
 export function mayReview(pr) {
   return pr.author_association === 'OWNER' || policy.exemptBots.includes(pr.user?.login);
@@ -90,31 +88,26 @@ export function request(pr, { rounds, findings, firstReview, onlyClaims, evidenc
 }
 
 function checkOut(repo, pr, folder) {
-  const code = join(folder, 'code');
-  sh('gh', ['repo', 'clone', repo, code, '--', '--quiet', '--no-checkout', '--filter=blob:none']);
-  const git = (...args) => sh('git', args, code);
-  git('fetch', '--quiet', 'origin', `refs/pull/${String(pr.number)}/head`);
-  git('checkout', '--quiet', '--detach', pr.head.sha);
-  const diff = (...args) => git('-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', ...args);
-  const leftOut = ['--', '.', ...policy.leftOutOfTheDiff.map((pattern) => `:(exclude,glob)**/${pattern}`)];
-  const save = (name, from) =>
-    writeFileSync(join(folder, name), `${diff('--stat', from, pr.head.sha)}\n\n${diff(from, pr.head.sha, ...leftOut)}\n`);
-  const start = git('merge-base', pr.merged ? `${pr.merge_commit_sha}^1` : `origin/${pr.base.ref}`, pr.head.sha);
-  if (start === pr.head.sha) throw new Error(`#${String(pr.number)} has nothing that ${pr.base.ref} does not have already`);
+  const { fetch, start, putTree } = keptCopy(repo, pr);
+  const git = putTree(join(folder, 'code'));
+  const save = (name, from) => {
+    const change = changeIn(git, from, pr.head.sha);
+    writeFileSync(join(folder, name), `${change.stat()}\n\n${change.text()}\n`);
+  };
   save('change.diff', start);
-  return { git, save, start };
+  return { fetch, save, start };
 }
 
 export function prepare(repo, pr, result, folder) {
-  const { git, save, start } = checkOut(repo, pr, folder);
+  const { fetch, save, start } = checkOut(repo, pr, folder);
   const last = result.rounds.findLast((round) => sawTheCode(round) && round.commit !== pr.head.sha && round.record.base === pr.base.ref)?.commit;
   if (!last && result.rounds.length > 0) save('since-last-review.diff', start);
   if (last) {
     try {
-      git('fetch', '--quiet', 'origin', last);
+      fetch(last);
       save('since-last-review.diff', last);
     } catch (error) {
-      log(`the last reviewed commit ${short(last)} is gone, so the whole change counts as new: ${error.message.split('\n')[0]}`);
+      log(`the last reviewed commit ${short(last)} is gone, so the whole change counts as new: ${reasonOf(error)}`);
       save('since-last-review.diff', start);
     }
   }
@@ -143,15 +136,6 @@ function prepareEvidence(repo, pr, claims, files, folder) {
     return `## ${claim.id} (${labelOf(claim)})\n\n${claim.text}\n\nFiles:\n\n${from.join('\n') || NO_FILE}`;
   });
   writeFileSync(join(folder, 'claims.md'), `# Claims about: ${pr.title}\n\n${told.join('\n\n')}\n`);
-}
-
-function prepareWords(repo, pr, { evidence }, folder) {
-  checkOut(repo, pr, folder);
-  writeFileSync(join(folder, 'request.md'), `# ${pr.title}\n\n${pr.merged ? 'This is merged already. It may have been merged without a review, and it is not known whether it is out yet.\n\n' : ''}${pr.body ?? ''}\n`);
-  if (!evidence) return;
-  const told = evidence.verdicts.map(({ claim, settled, why }) => `- ${lineOf(claim)}\n  - ${settled ? 'Proven' : 'NOT proven'}: ${plain(why)}`);
-  const notJudged = evidence.unjudged.map((claim) => `- ${lineOf(claim)}\n  - No judgement of it counts today, so it is not known whether it was proven.`);
-  writeFileSync(join(folder, 'claims.md'), `# What the author claimed\n\n${[...told, ...notJudged].join('\n') || evidence.text}\n`);
 }
 
 function onceEach(entries, asked, where, source) {
@@ -247,14 +231,18 @@ function evidenceReview({ repo, pr, before, by, folder, proof: { claims, files }
   };
 }
 
-function plainWords({ repo, pr, before, by, folder }) {
+function plainWords({ repo, pr, before, by }) {
+  let material;
   return {
     kind: 'words',
     what: `${pr.merged ? 'it is merged' : 'nothing is left to deal with'}, so it writes the ending in plain words`,
     prompt: 'plain-words.md',
     schema: wordsSchema,
-    prepare: () => prepareWords(repo, pr, before, folder),
-    wrongIn: wrongWords,
+    effort: wordsEffort(by.family),
+    withoutTools: true,
+    prepare: () => (material = materialFor(repo, pr, before)),
+    material: () => material.text,
+    wrongIn: (form) => [...wrongWords(form), ...wrongNames(tidied(form), material.names)],
     recordOf: (form) => newWords(pr, by, tidied(form), before.evidence?.text),
     bodyOf: (record) => bodyWith(wordsBody(record, pr.merged), encode(record, 'words')),
     postedIn: (result) => result.words.at(-1)?.at,
@@ -263,14 +251,18 @@ function plainWords({ repo, pr, before, by, folder }) {
 }
 
 async function fillIn(job, family, folder) {
-  const deadline = Date.now() + REVIEW_TIMEOUT_MS;
-  const prompt = promptFrom(job.prompt);
+  const limit = Number(process.env['REVIEW_LIMIT_MS'] ?? REVIEW_TIMEOUT_MS);
+  const prompt = `${promptFrom(job.prompt)}${job.material?.() ?? ''}`;
+  const { effort, withoutTools } = job;
+  let deadline = Date.now() + limit;
+  let tries = TRIES;
+  let wasLate = false;
   let wrong = [];
   let refused = null;
-  for (let attempt = 1; attempt <= TRIES; attempt++) {
+  for (let attempt = 1; attempt <= tries; attempt++) {
     const again = wrong.length > 0 ? `\n\nYour last answer was refused. Fix this and answer again:\n- ${wrong.join('\n- ')}` : '';
     try {
-      const form = await askReviewer(family, { prompt: prompt + again, schema: job.schema, folder, timeout: deadline - Date.now() });
+      const form = await askReviewer(family, { prompt: prompt + again, schema: job.schema, folder, timeout: deadline - Date.now(), effort, withoutTools });
       wrong = problems(form, job.schema);
       if (wrong.length === 0) wrong = job.wrongIn(form);
       const record = wrong.length === 0 ? job.recordOf(form) : null;
@@ -278,9 +270,16 @@ async function fillIn(job, family, folder) {
       if (wrong.length === 0) return record;
       refused = `${JSON.stringify(form, null, 2)}\nWhy:\n- ${wrong.join('\n- ')}`;
     } catch (error) {
+      if (error instanceof TooLate && !wasLate) {
+        wasLate = true;
+        tries++;
+        deadline = Date.now() + limit;
+        log(`attempt ${String(attempt)} was not done after ${String(limit / 1000)}s: ${error.message}. So it is tried once more, with as much time again`);
+        continue;
+      }
       wrong = [error.message];
     }
-    log(`attempt ${String(attempt)} of ${String(TRIES)} was refused: ${wrong.join('; ')}`);
+    log(`attempt ${String(attempt)} of ${String(tries)} was refused: ${wrong.join('; ')}`);
   }
   if (job.showRefused && refused) console.log(`\nThis was refused, and is not posted:\n${refused}`);
   throw new Error('no usable review, so nothing was posted');
@@ -405,7 +404,7 @@ function proofFor(repo, pr, evidence) {
 
 function readNow(repo, number) {
   const read = readPullRequest(repo, number);
-  return { pr: read.pr, result: judge(read), toEdit: commentToEdit(read.comments) };
+  return { pr: read.pr, result: judge(read), endings: endingsIn(read.comments, number) };
 }
 
 function readAgain(repo, number, last) {
@@ -447,18 +446,27 @@ function openSession({ repo, number, sha, family, tool, dryRun }) {
     process.exit(SIGNALS[signal]);
   };
   for (const signal of Object.keys(SIGNALS)) process.once(signal, onSignal);
-  const post = (job, { pr, toEdit }, body) => {
+  const post = (job, { pr, endings }, body) => {
     if (job.kind !== 'words') return postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body });
-    if (toEdit && changeIfThere(`repos/${repo}/issues/comments/${String(toEdit)}`, { body })) return log(`put it in the comment that was there, ${String(toEdit)}`);
-    return postOnce(`repos/${repo}/issues/${String(number)}/comments`, { body });
+    postOnce(`repos/${repo}/issues/${String(number)}/comments`, { body });
+    for (const id of endings)
+      try {
+        remove(`repos/${repo}/issues/comments/${String(id)}`);
+        log(`took away the ending from before, comment ${String(id)}`);
+      } catch (error) {
+        log(`the new ending is there, but the one from before, comment ${String(id)}, could not be taken away: ${error.message}`);
+      }
+  };
+  const clearFolder = () => {
+    for (const name of readdirSync(folder)) if (name !== 'code') rmSync(join(folder, name), { recursive: true, force: true });
   };
   const look = async (then, { proof = null, words = false } = {}) => {
-    folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
+    folder ??= mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
     try {
       const context = { repo, pr: then.pr, before: then.result, by, folder, proof };
       const job = words ? plainWords(context) : proof ? evidenceReview(context) : then.result.onlyClaims ? claimsReview(context) : codeReview(context);
       job.prepare();
-      log(`${name} (${effort}) is at work on ${repo}#${String(number)} at ${short(then.pr.head.sha)}: ${job.what}. This takes a few minutes`);
+      log(`${name} (${job.effort ?? effort}) is at work on ${repo}#${String(number)} at ${short(then.pr.head.sha)}: ${job.what}. This takes a few minutes`);
       const started = Date.now();
       const record = await (job.searchesTwice ? fillInWithTwice : fillIn)(job, family, folder);
       log(`finished in ${String(Math.round((Date.now() - started) / 1000))}s`);
@@ -473,11 +481,12 @@ function openSession({ repo, number, sha, family, tool, dryRun }) {
       post(job, now, job.bodyOf(record));
       return readNow(repo, number);
     } finally {
-      removeFolder();
+      clearFolder();
     }
   };
   const close = () => {
     settings.stop();
+    removeFolder();
     for (const signal of Object.keys(SIGNALS)) process.off(signal, onSignal);
   };
   return { repo, number, sha, tool, dryRun, settings, look, close };

@@ -4,19 +4,19 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { policy } from '../lib/form.mjs';
+import { gitLimit, onceMoreWhenLate, reasonOf } from './git.mjs';
 import { log } from './log.mjs';
 
 const { repo, branch } = policy.tool;
 const ADDRESS = `https://github.com/${repo}`;
-const TIMEOUT_MS = 60_000;
 export const HERE = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 
 function git(cwd, ...args) {
   const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...env } = process.env;
-  return execFileSync('git', ['--no-optional-locks', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: TIMEOUT_MS, env: { ...env, GIT_TERMINAL_PROMPT: '0' } }).trim();
+  return onceMoreWhenLate(`git ${args[0]}`, () =>
+    execFileSync('git', ['--no-optional-locks', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: gitLimit(), env: { ...env, GIT_TERMINAL_PROMPT: '0' } }).trim(),
+  );
 }
-
-const why = (error) => (String(error.stderr ?? '').trim() || error.message).split('\n')[0];
 
 function newestCommit() {
   try {
@@ -24,7 +24,7 @@ function newestCommit() {
     if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`${ADDRESS} names no ${branch}`);
     return commit;
   } catch (error) {
-    throw new Error(`could not find out which version of review-pr is the newest, so nothing was reviewed: ${why(error)}`);
+    throw new Error(`could not find out which version of review-pr is the newest, so nothing was reviewed: ${reasonOf(error)}`);
   }
 }
 
@@ -50,7 +50,7 @@ function fetchInto(folder, commit) {
     git(fresh, 'checkout', '--quiet', '--detach', commit);
     renameSync(fresh, folder);
   } catch (error) {
-    if (!isExactly(folder, commit)) throw new Error(`could not get the newest version of review-pr, so nothing was reviewed: ${why(error)}`);
+    if (!isExactly(folder, commit)) throw new Error(`could not get the newest version of review-pr, so nothing was reviewed: ${reasonOf(error)}`);
   } finally {
     rmSync(fresh, { recursive: true, force: true });
   }

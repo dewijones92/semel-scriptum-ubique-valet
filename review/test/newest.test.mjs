@@ -57,7 +57,7 @@ beforeEach(() => {
   top = realpathSync(mkdtempSync(join(tmpdir(), 'newest-')));
   upstream = join(top, 'upstream');
   mkdirSync(join(upstream, 'review'), { recursive: true });
-  for (const path of ['policy.json', 'lib', 'review/main.mjs', 'review/newest.mjs', 'review/log.mjs']) cpSync(join(root, path), join(upstream, path), { recursive: true });
+  for (const path of ['policy.json', 'lib', 'review/main.mjs', 'review/newest.mjs', 'review/git.mjs', 'review/log.mjs']) cpSync(join(root, path), join(upstream, path), { recursive: true });
   git(upstream, 'init', '--quiet', '-b', policy.tool.branch);
   writeFileSync(join(top, 'gitconfig'), `[url "file://${upstream}"]\n\tinsteadOf = https://github.com/${policy.tool.repo}\n`);
   env = { PATH: process.env.PATH, HOME: top, XDG_CACHE_HOME: join(top, 'cache'), GIT_CONFIG_GLOBAL: join(top, 'gitconfig') };

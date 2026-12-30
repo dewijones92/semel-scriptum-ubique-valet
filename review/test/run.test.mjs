@@ -23,7 +23,7 @@ const { execFileSync } = require('node:child_process');
 const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 if (args[0] === 'repo') {
-  execFileSync('git', ['clone', '--quiet', '--no-checkout', process.env.FAKE_REPO, args[3]]);
+  execFileSync('git', ['clone', ...args.slice(5), process.env.FAKE_REPO, args[3]]);
   process.exit(0);
 }
 const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
@@ -48,16 +48,22 @@ if (path.endsWith('/runs') && world.later?.length > 0) {
   Object.assign(world, world.later.shift());
   writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
 }
-if (path.includes('/comments') && (args.includes('POST') || args.includes('PATCH'))) {
+if (args.includes('DELETE')) {
+  const at = world.comments.findIndex(({ id }) => path.endsWith('/issues/comments/' + id));
+  if (world.deletesRefused || at < 0) {
+    console.error(world.deletesRefused ? 'gh: Forbidden (HTTP 403)' : 'gh: Not Found (HTTP 404)');
+    process.exit(1);
+  }
+  world.comments.splice(at, 1);
+  writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
+} else if (path.includes('/comments') && args.includes('POST')) {
   const { body } = JSON.parse(input);
-  const comment = world.comments.find(({ id }) => path.endsWith('/' + id));
-  if (world.commentsRefused || (args.includes('PATCH') && !comment)) {
-    console.error(world.commentsRefused ? 'HTTP 502' : 'gh: Not Found (HTTP 404)');
+  if (world.commentsRefused) {
+    console.error('HTTP 502');
     process.exit(1);
   }
   const at = new Date(Date.now() + 86400000 + (world.commentsPosted = (world.commentsPosted ?? 0) + 1) * 1000).toISOString();
-  if (args.includes('PATCH')) Object.assign(comment, { body, updated_at: at });
-  else world.comments.push({ id: 100 + world.commentsPosted, author_association: 'OWNER', created_at: at, updated_at: at, html_url: 'https://example.test/words', body });
+  world.comments.push({ id: 100 + world.commentsPosted, author_association: 'OWNER', created_at: at, updated_at: at, html_url: 'https://example.test/words', body });
   writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
   console.log('{}');
 } else if (args.includes('POST')) {
@@ -89,9 +95,13 @@ const prompt = readFileSync(0, 'utf8');
 const seen = (name) => (existsSync(name) ? readFileSync(name).toString('hex') : null);
 const claims = existsSync('claims.md') ? readFileSync('claims.md', 'utf8') : null;
 const change = existsSync('change.diff');
-appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, change, files: existsSync('code') && readdirSync('code').filter((name) => name !== '.git'), claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md') && readFileSync('request.md', 'utf8'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
+appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ args: process.argv.slice(2), prompt, change, files: existsSync('code') && readdirSync('code').filter((name) => name !== '.git'), claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md') && readFileSync('request.md', 'utf8'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
 const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
 const { proven, looks = [], reviews } = world;
+if (world.slow > 0) {
+  writeFileSync(process.env.FAKE_WORLD, JSON.stringify({ ...world, slow: world.slow - 1 }));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000);
+}
 if (prompt.startsWith('# Tell people')) {
   const now = world.words?.shift() ?? {};
   if (now.meanwhile) Object.assign(world, now.meanwhile);
@@ -169,7 +179,7 @@ beforeEach(() => {
     writeFileSync(join(folder, name), text);
     chmodSync(join(folder, name), 0o755);
   }
-  Object.assign(process.env, { PATH: `${folder}:${process.env.PATH}`, FAKE_REPO: repo, FAKE_WORLD: join(folder, 'world.json'), FAKE_ASKED: join(folder, 'asked') });
+  Object.assign(process.env, { PATH: `${folder}:${process.env.PATH}`, FAKE_REPO: repo, FAKE_WORLD: join(folder, 'world.json'), FAKE_ASKED: join(folder, 'asked'), XDG_CACHE_HOME: join(folder, 'cache') });
   const home = { full_name: REPO };
   save({
     evidence: true,
@@ -428,6 +438,28 @@ describe('review-pr does whatever is next', () => {
   });
 });
 
+describe('a reviewer that is too slow', () => {
+  beforeEach(() => {
+    process.env.REVIEW_LIMIT_MS = '3000';
+    save({ evidence: false });
+  });
+
+  it('is asked once more, with as much time again, and that is said', async () => {
+    save({ slow: 1 });
+    expect(await reviewPr()).toContain('✅');
+    expect(asked()).toHaveLength(2);
+    expect(reviews()).toHaveLength(1);
+    expect(console.error.mock.calls.flat().join('\n')).toMatch(/attempt 1 was not done after 3s: claude took too long and was stopped\. So it is tried once more/);
+  }, 30_000);
+
+  it('is not asked for ever', async () => {
+    save({ slow: 9 });
+    await expect(reviewPr()).rejects.toThrow('no usable review');
+    expect(asked()).toHaveLength(2);
+    expect(reviews()).toEqual([]);
+  }, 30_000);
+});
+
 describe('the first review looks until it finds nothing serious', () => {
   const looksOf = (...looks) => save({ evidence: false, looks });
 
@@ -568,7 +600,8 @@ describe('the ending in plain words', () => {
 
   it('is written once nothing blocks, posted as one comment, and then nothing is left to do', async () => {
     expect(await reviewPr()).toContain('✅ Nothing left to deal with (round 1)');
-    expect(askedForWords()).toMatchObject([{ change: true, claims: null, request: expect.stringContaining('# feat: a badge') }]);
+    expect(askedForWords()).toMatchObject([{ change: false, claims: null, request: false, prompt: expect.stringMatching(/<material name="request">\n# feat: a badge[\s\S]*<material name="change">[\s\S]*\+a\n/) }]);
+    expect(askedForWords()[0].prompt).not.toMatch(/<material name="(?:claims|project)">/);
     expect(comments()).toHaveLength(1);
     const { body } = comments()[0];
     expect(body).toMatch(/^## 🎉 In plain words: A badge you can see\n\n[\s\S]*⏮️ \*\*Before:\*\* There was no badge\.[\s\S]*1\. Open the player\.[\s\S]*🧪 \*\*Try this:\*\*/);
@@ -594,23 +627,59 @@ describe('the ending in plain words', () => {
     expect(await reviewPr()).toContain('1 claim not judged');
     expect(askedForWords()).toHaveLength(0);
     expect(await reviewPr()).toContain('✅');
-    expect(askedForWords()[0].claims).toMatch(/- badge-shows \(screenshot\): The lock badge shows on the player\n  - Proven: The picture shows/);
+    expect(askedForWords()[0].prompt).toMatch(/<material name="claims">\n- badge-shows \(screenshot\): The lock badge shows on the player\n  - Proven: The picture shows/);
   }, 30_000);
 
-  it('goes into the same comment again, and into a new one when that was deleted', async () => {
+  it('is the last comment again when it is written anew, and only its own older one is taken away', async () => {
     await reviewPr();
-    const [{ id, body }] = comments();
-    save({ comments: comments().map((one) => ({ ...one, body: one.body.replace(/<!-- ai-plain[^>]*>/, '') })), words: [{ form: { title: 'Now with other words' } }] });
-    expect(await reviewPr()).toContain('✅');
-    expect(comments()).toMatchObject([{ id, body: expect.stringContaining('Now with other words') }]);
-    expect(comments()[0].body).not.toBe(body);
-    save({ comments: [] });
-    expect(await reviewPr()).toContain('✅');
-    expect(comments()).toHaveLength(1);
-    expect(asked()).toHaveLength(1);
+    const [first] = comments();
+    const person = (id, body) => ({ ...first, id, body });
+    const others = [person(1, 'Nice.'), person(2, `Look at this:\n${first.body}`), person(3, first.body.replace(/<!-- ai-plain[^>]*>/, ''))];
+    save({ comments: [first, ...others], words: [{ form: { title: 'Better words' } }] });
+    expect(await reviewPr('--explain')).toContain('✅');
+    expect(comments().slice(0, -1)).toEqual(others);
+    expect(comments().at(-1).body).toContain('Better words');
   }, 30_000);
 
-  it('goes into a new comment when the old one is deleted while it is written', async () => {
+  it('is there and counts when the older one cannot be taken away, and says so', async () => {
+    await reviewPr();
+    save({ deletesRefused: true, words: [{ form: { title: 'Better words' } }] });
+    expect(await reviewPr('--explain')).toContain('✅');
+    expect(console.error.mock.calls.flat().join('\n')).toContain('the new ending is there, but the one from before, comment 101, could not be taken away');
+    expect(plainWordsFrom(comments(), 7).title).toBe('Better words');
+    save({ deletesRefused: false, words: [{ form: { title: 'The best words' } }] });
+    await reviewPr('--explain');
+    expect(comments()).toMatchObject([{ body: expect.stringContaining('The best words') }]);
+  }, 30_000);
+
+  it('keeps the older one when the new one cannot be posted', async () => {
+    await reviewPr();
+    const before = comments();
+    save({ commentsRefused: true });
+    await expect(reviewPr('--explain')).rejects.toThrow('The one from before stays and still counts');
+    expect(comments()).toEqual(before);
+  }, 30_000);
+
+  it('is written in one go, with less effort than the review and without tools or files', async () => {
+    await reviewPr();
+    const option = ({ args }, name) => args[args.indexOf(name) + 1];
+    expect(option(asked()[0], '--effort')).toBe(policy.reviewers.claude.effort);
+    expect(option(asked()[0], '--tools')).toContain('Read');
+    expect(option(askedForWords()[0], '--effort')).toBe(policy.words.effort.claude);
+    expect(option(askedForWords()[0], '--tools')).toBe('');
+    expect(comments()[0].body).toContain('It is not a review.');
+  }, 30_000);
+
+  it('may put only what the project says between quotes, and is told what was wrong', async () => {
+    save({ words: [{ form: { steps: ['Tap “Player settings”.'] } }] });
+    expect(await reviewPr()).toContain('✅');
+    expect(askedForWords()[1].prompt).toContain('form.steps[0] has “Player settings” between quotes, and no text of the project says that letter for letter');
+    save({ words: Array(2).fill({ form: { steps: ['Tap “Player settings”.'] } }) });
+    await expect(reviewPr('--explain')).rejects.toThrow('no usable review');
+    expect(comments()).toHaveLength(1);
+  }, 30_000);
+
+  it('is posted when the older one is deleted while it is written', async () => {
     await reviewPr();
     save({ comments: comments(), words: [{ meanwhile: { comments: [] } }] });
     expect(await reviewPr('--explain')).toContain('✅');
@@ -700,9 +769,11 @@ describe('the ending in plain words', () => {
       expect(told).not.toMatch(/❌|✅ Nothing/);
       expect(asked()).toHaveLength(0);
       expect(reviews()).toEqual([]);
-      expect(askedForWords()[0].request).toContain('This is merged already');
-      expect(askedForWords()[0].claims).toContain('- badge-shows (screenshot): The lock badge shows on the player\n  - No judgement of it counts today, so it is not known whether it was proven.');
-      expect(askedForWords()[0].files).toEqual(['a.txt']);
+      expect(askedForWords()[0].files).toBe(false);
+      expect(askedForWords()[0].prompt).toContain('This is merged already. It may');
+      expect(askedForWords()[0].prompt).toMatch(/\+a\n/);
+      expect(askedForWords()[0].prompt).not.toContain('+later');
+      expect(askedForWords()[0].prompt).toContain('- badge-shows (screenshot): The lock badge shows on the player\n  - No judgement of it counts today, so it is not known whether it was proven.');
       expect(comments()[0].body).toContain('after it was merged. It is not a review.');
       expect(plainWordsFrom(comments(), 7)).toMatchObject({ commit: world.pr.head.sha });
       save({ words: [{ form: { title: 'Better words' } }] });

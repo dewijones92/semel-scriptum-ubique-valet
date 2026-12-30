@@ -32,10 +32,11 @@ beforeAll(() => {
   commit('third.txt', 'third\n');
   git('update-ref', 'refs/pull/7/head', 'HEAD');
   git('switch', '--quiet', 'main');
-  writeFileSync(join(folder, 'gh'), '#!/bin/sh\nexec git clone --quiet --no-checkout "$3" "$4"\n');
+  writeFileSync(join(folder, 'gh'), '#!/bin/sh\nfrom="$3"\nto="$4"\nshift 5\nexec git clone "$@" "$from" "$to"\n');
   chmodSync(join(folder, 'gh'), 0o755);
   writeFileSync(join(folder, 'gitconfig'), '[color]\n\tui = always\n[diff]\n\texternal = false\n');
   process.env.PATH = `${folder}:${process.env.PATH}`;
+  process.env.XDG_CACHE_HOME = join(folder, 'cache');
   process.env.GIT_CONFIG_GLOBAL = join(folder, 'gitconfig');
 });
 
