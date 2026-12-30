@@ -32,16 +32,20 @@ In this folder:
 - No words of programmers: no names of files, classes, tools, protocols or branches, no numbers of issues or decisions. Say what a
   thing does for people in place of its name. When a technical word is on a button, use it and say in a few words what it is.
 - One thing at a time. A big change has one main thing. Tell that well, and name at most three others.
+- As long as the change is big. A small fix, one that repairs or changes a single thing, gets about 100 words in the whole form: one short
+  sentence in each text, and only the steps that lead there. Leave out how other parts work, and what stays the same. A big change may take
+  about 250. What was not tried yet, or does not work yet, stays in, in a few words.
 - Everybody on the internet can read this. No real names of people, films, shows, songs or places, no addresses of web pages, machines or
   mail, no keys, and nothing about somebody's home or plans, also when `request.md` or the code has them. Say "open the site" and name
   the page.
 
 ## The form
 
-- `title`: what is new, as a short headline.
+- `title`: what is new, as a short headline. It will also stand in a list of news, so it has to be clear without the rest.
 - `what`: what this is, in one or two sentences.
 - `before`: how it was until now.
-- `now`: how it is with this change.
+- `now`: how it is with this change. This too is shown on its own, below the title, so name the thing it is about and do not say "it" or
+  "this" for something that only another text names.
 - `why`: why that is better, or what went wrong before.
 - `when`: when people get it, as in step 3. If the documents do not say, write that it comes after the merge.
 - `noticeable`: true when somebody who uses the project can see, hear or do something that is different. False when only those who build it
