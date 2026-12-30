@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { policy } from '../lib/form.mjs';
 import { log } from './log.mjs';
 
+const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const NEVER = ['command(*)', 'write_file(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'];
 
 export function everythingBeside(folder) {
@@ -64,6 +65,18 @@ export function stopReviewers() {
   running.forEach(stop);
 }
 
+export function whenStopped(tidyUp) {
+  const onSignal = (signal) => {
+    stopReviewers();
+    tidyUp();
+    process.exit(SIGNALS[signal]);
+  };
+  for (const signal of Object.keys(SIGNALS)) process.once(signal, onSignal);
+  return () => {
+    for (const signal of Object.keys(SIGNALS)) process.off(signal, onSignal);
+  };
+}
+
 export function familyFrom(env) {
   if (env['ANTIGRAVITY_AGENT']) return 'gemini';
   if (env['CLAUDECODE']) return 'claude';
@@ -84,9 +97,13 @@ export function formFrom(answer) {
 
 export class TooLate extends Error {}
 
-export function costOf({ num_turns: turns, usage = {} }, ms) {
+export function usageOf({ num_turns: turns = 0, usage = {} }) {
   const { input_tokens: fresh = 0, cache_creation_input_tokens: kept = 0, cache_read_input_tokens: again = 0, output_tokens: out = 0 } = usage;
-  const read = fresh + kept + again;
+  return { turns, read: fresh + kept + again, again, out };
+}
+
+export function costOf(answer, ms) {
+  const { turns, read, again, out } = usageOf(answer);
   return [
     ...(turns ? [`${String(turns)} turn${turns === 1 ? '' : 's'}`] : []),
     ...(read + out > 0 ? [`${String(read)} tokens in (${String(again)} of them from the cache)`, `${String(out)} tokens out`] : []),
@@ -126,14 +143,16 @@ function outputOf(command, args, { cwd, input, timeout }) {
   });
 }
 
-export async function askReviewer(family, { prompt, schema, folder, timeout, effort, withoutTools = false }) {
+export async function askReviewer(family, { prompt, schema, folder, timeout, effort, withoutTools = false, heard = () => undefined }) {
   if (timeout <= 0) throw new TooLate('there is no time left');
   const { command, args, forget } = REVIEWERS[family];
   const input = family === 'gemini' ? '' : prompt;
   const asked = args({ ...policy.reviewers[family], ...(effort && { effort }) }, { schema: JSON.stringify(schema), folder, prompt, withoutTools });
   const started = Date.now();
   const answer = answerFrom(await outputOf(command, asked, { cwd: folder, input, timeout }));
-  log(`${command} took ${costOf(answer, Date.now() - started)}`);
+  const ms = Date.now() - started;
+  log(`${command} took ${costOf(answer, ms)}`);
+  heard({ ...usageOf(answer), ms });
   forget(answer);
   return formFrom(answer);
 }

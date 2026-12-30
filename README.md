@@ -50,7 +50,7 @@ whole change again after every look that found something critical or major, and 
 
 - At most 5 looks (`firstReview.maxLooks` in [`policy.json`](policy.json)). When even the last one found something serious, it says so.
 - Each look is posted at once, as a round of its own. If the command is stopped halfway, nothing is lost: run it again and it goes on.
-  It also stops when `review-pr` itself gets a new version meanwhile, because an old copy does not count.
+  When `review-pr` itself gets a new version meanwhile, that one does the next look and goes on.
 - Wait for the end before you fix and push. A push ends the first review, and later reviews look once, at what changed.
 
 ### A merge of the base branch keeps the review 🔀
@@ -412,6 +412,46 @@ And in the job. The pictures are fetched before the emulator stops, also when a 
 ```
 
 Pictures and logs in another folder: `folder: app/evidence`. The step refuses a wrong name, type or size, and says why.
+
+## The exam: does the reviewer still find what it should? 🎓
+
+[`exam/cases.json`](exam/cases.json) names old public changes of which we know what is wrong with them: faults that a person met later although
+the review had passed the change, faults that a later review or clean-up found, faults that are planted, and sound changes where nothing should
+be found. A case only points at the change (repository and commit) and says where the fault is and which words a finding about it must
+have. A planted fault is one small edit of the code as it was.
+
+```sh
+node exam/main.mjs --with claude                       # all cases, once
+node exam/main.mjs --with claude the-unlock-corner --runs 3
+```
+
+It gives the reviewer the same folder and the same instructions as a first review, from **your own copy** of this repository, and prints what was
+✅ caught, ❔ near (the right place or the right words but not both: look at it yourself), ❌ missed, and 🚨 a false alarm (something that would
+block a sound change), with the turns, tokens and seconds. Everything that was said about a case is printed as soon as that case is done. It posts nothing.
+
+- 💸 **It never starts by itself**: not for a pull request, not in CI, and on no timer. Somebody runs it by hand. All ten cases once took 299 turns,
+  4.3 million tokens in (77% of them from the cache), 75,000 out, and 17 minutes, one after the other
+  ([the first run](exam/results.md)). That is about as much as three looks at a real pull request. Name the cases that a change is about, and only those run.
+- **When `review/prompt.md`, `twice.md` or `evidence.md` changes, run the cases that the change is about**, with the old text and with the new, and
+  show both results in that pull request. Run all cases only when the model, the effort or most of a prompt changes. When nothing changed since the last run in [`exam/results.md`](exam/results.md), that one is the old one.
+- **A model does not give the same answer twice.** One run shows whether something broke. To say that a new text is
+  better or worse, run the cases that it is about 3 times with each text. Do not believe a difference of one.
+- **✅ caught is a program's guess** from the file and the words. Read what was found before you believe it, and make the words of a case narrower when they fit another fault.
+- A finding that is no part of the fault is not a false alarm in a change that has one: it may well be right. Read what was said.
+- The reviewer can open pages, so it could find the later repair of a public change. Nothing tells it that this is an exam. When an answer knows
+  more than the change shows, do not count it.
+- A new case needs a public commit on the default branch, a sentence on what is wrong, and no private word: nothing from a report, only
+  the change that brought the fault.
+
+## One page about the week 🗓️
+
+`node weekly/main.mjs --with claude` reads the [endings](#the-ending-in-plain-words-) of everything that was merged in the last 7 days (`--days` for
+another number) in all repositories of the owner that use these rules, and makes one short page of them: the best things to try on
+top, then each project, then the small and invisible work in one line. One short run of the model without tools, with the effort of an ending: the first one took 19,000 tokens in and 2,400 out. Once a week is enough.
+
+🚨 **It only prints.** Some of the repositories may be private, so never post the page on GitHub or put it into a public repository. Names
+between quotes and addresses are checked as in the endings, and a line that fails is left out. What has no ending is only counted, or told when its title says plainly enough what it
+is. When the model cannot be asked, the titles stand there instead.
 
 ## Checks
 

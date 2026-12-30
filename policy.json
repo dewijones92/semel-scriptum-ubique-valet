@@ -24,6 +24,7 @@
     "about": ".github/plain-words.md",
     "maxCharacters": { "change": 40000, "request": 12000, "claims": 6000, "names": 12000, "about": 4000 }
   },
+  "week": { "maxLines": 25, "maxBest": 3, "maxCharacters": 60000 },
   "tool": { "repo": "dewijones92/semel-scriptum-ubique-valet", "branch": "main", "overlapMinutes": 15 },
   "evidence": {
     "files": { "screenshot": [".png", ".jpg"], "log": [".txt", ".json"] },

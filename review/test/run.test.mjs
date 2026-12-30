@@ -11,6 +11,7 @@ import { run } from '../review.mjs';
 vi.hoisted(() => {
   process.env.GH_RETRY_MS = '0';
 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const REPO = 'owner/repo';
 const TOOL = 'd'.repeat(40);
@@ -973,14 +974,40 @@ describe('review-pr --wait', () => {
     expect(asked()).toHaveLength(1);
   }, 30_000);
 
-  it('lets the newest version go on when the tool moved during the first review', async () => {
-    mkdirSync(join(folder, 'newer/review'), { recursive: true });
-    writeFileSync(join(folder, 'newer/review/review.mjs'), 'export const run = async (args, commit, { head, until }) => console.log(`newer: ${args.join(" ")} by ${commit} for ${head}, ${until > Date.now() && until <= Date.now() + 90_000 ? "until the same limit" : until}`);\n');
-    const newest = () => ({ folder: join(folder, 'newer'), commit: 'f'.repeat(40) });
-    save({ looks: Array(9).fill(['major']), toolMovedAt: new Date(Date.now() + 30 * 60_000).toISOString() });
-    expect(await reviewPrWith({ newest, maxMs: 90_000 }, '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait by ${'f'.repeat(40)} for ${world.pr.head.sha}, until the same limit`);
-    expect(asked()).toHaveLength(2);
-  }, 30_000);
+  describe('when the tool moved during the first review', () => {
+    const NEWER = 'f'.repeat(40);
+    const newer = () => ({ folder: join(folder, 'newer'), commit: NEWER });
+    const serious = () => save({ looks: Array(9).fill(['major']) });
+    beforeEach(() => {
+      mkdirSync(join(folder, 'newer/review'), { recursive: true });
+      writeFileSync(join(folder, 'newer/review/review.mjs'), 'export const run = async (args, commit, { head, until }) => console.log(`newer: ${args.join(" ")} by ${commit} for ${head}, until ${until}`);\n');
+    });
+
+    it('lets the newest version do the next look, with --wait and without', async () => {
+      serious();
+      const until = Date.now() + 90_000;
+      expect(await reviewPrWith({ newest: newer, until }, '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait by ${NEWER} for ${world.pr.head.sha}, until ${String(until)}`);
+      expect(asked()).toHaveLength(1);
+      expect(reviews()).toHaveLength(1);
+      save({ reviews: [] });
+      expect(await reviewPrWith({ newest: newer })).toBe(`newer: 7 --repo ${REPO} --with claude by ${NEWER} for ${world.pr.head.sha}, until null`);
+      expect(asked()).toHaveLength(2);
+    }, 30_000);
+
+    it('lets it go on after a look that was posted too late to count', async () => {
+      serious();
+      save({ toolMovedAt: new Date(Date.now() + 30 * 60_000).toISOString() });
+      const late = () => {
+        const answers = [{ commit: TOOL }];
+        return { newest: () => answers.shift() ?? newer() };
+      };
+      expect(await reviewPrWith(late(), '--wait')).toContain(`newer: 7 --repo ${REPO} --with claude --wait by ${NEWER}`);
+      expect(asked()).toHaveLength(2);
+      save({ reviews: [] });
+      expect(await reviewPrWith(late())).toBe(`newer: 7 --repo ${REPO} --with claude by ${NEWER} for ${world.pr.head.sha}, until null`);
+      expect(asked()).toHaveLength(4);
+    }, 30_000);
+  });
 
   it('hands over the commit it was asked to review, not one that was pushed while it posted', async () => {
     mkdirSync(join(folder, 'newer/review'), { recursive: true });
