@@ -69,11 +69,11 @@ Changes come faster than a person can follow. So the last thing every pull reque
 **Without it there is no ✅.**
 
 - `review-pr` writes it by itself, as its last step, when nothing else is left to deal with. The reviewer of the policy writes it, with
-  [its own instructions](review/plain-words.md) and less effort than a review (`words.effort` in [`policy.json`](policy.json)). It has no
-  tools and gets everything at once: the description, the judged claims, the change, and the texts on the pages and buttons near it. What is
-  longer than `words.maxCharacters` is cut, and it is told so.
-- **Names of buttons and pages are looked up.** What stands between “ and ” must be in the project's own texts at that commit, letter for
-  letter, or in what the change takes away. If it is not, the reviewer is told which texts come near and gets its one more try.
+  [its own instructions](review/plain-words.md) and gets everything at once: the description, the judged claims, the change, and the
+  texts on the pages and buttons near it. What does not fit in `words.maxCharacters` ([`policy.json`](policy.json)) is cut, and it is told so.
+  Claude has no tools for this, and spends less effort on it than on a review (`words.effort`).
+- **Names of buttons and pages are looked up.** What stands between “ and ” must be there letter for letter: in the project's texts at that
+  commit (Android's `res/values`, and web, Dart, Python and shell code), or in what the change adds or takes away. If it is not, the reviewer is told which texts come near and gets its one more try.
 - **Help it to know the way.** A project can have a file `.github/plain-words.md` on its default branch, of at most a page: which main pages
   there are, how to get to the settings, and when a merged change reaches people. Without it, the ending says that it comes after the merge.
 - It is not a review. It settles no finding and hides none, and nothing in it is read as an answer.
@@ -207,7 +207,7 @@ GitHub starts no workflow when a thread is resolved. Any comment on the pull req
 
 ## The command
 
-It needs Node 20 or later, `git`, a signed-in `gh`, and a signed-in `claude` or `agy`:
+It needs Node 20 or later, `git`, `timeout` (coreutils), `flock` (util-linux 2.34 or later), a signed-in `gh`, and a signed-in `claude` or `agy`:
 
 ```sh
 git clone https://github.com/dewijones92/semel-scriptum-ubique-valet

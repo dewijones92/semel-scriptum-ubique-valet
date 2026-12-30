@@ -250,9 +250,16 @@ function plainWords({ repo, pr, before, by }) {
   };
 }
 
+function withMaterial(prompt, material, family, folder) {
+  if (!material) return prompt;
+  if (family !== 'gemini') return `${prompt}${material}`;
+  writeFileSync(join(folder, 'material.md'), material);
+  return `${prompt}\n\nThose parts stand in the file \`material.md\`, in the folder where you are. Read that whole file first, and nothing else.`;
+}
+
 async function fillIn(job, family, folder) {
   const limit = Number(process.env['REVIEW_LIMIT_MS'] ?? REVIEW_TIMEOUT_MS);
-  const prompt = `${promptFrom(job.prompt)}${job.material?.() ?? ''}`;
+  const prompt = withMaterial(promptFrom(job.prompt), job.material?.(), family, folder);
   const { effort, withoutTools } = job;
   let deadline = Date.now() + limit;
   let tries = TRIES;

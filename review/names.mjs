@@ -1,27 +1,27 @@
+import { unescaped } from '../lib/evidence.mjs';
+import { NOT_TESTS, isTest } from './tests.mjs';
+
 const RESOURCES = [':(glob)**/res/values/*.xml'];
 const CODE = ['kt', 'java', 'dart', 'swift', 'html', 'js', 'mjs', 'jsx', 'ts', 'tsx', 'vue', 'svelte', 'py', 'sh'];
 const WITH_WORDS_IN_IT = ['dart', 'html', 'js', 'mjs', 'jsx', 'ts', 'tsx', 'vue', 'svelte', 'py', 'sh'];
-const NOT_TESTS = ['**/test/**', '**/testFixtures/**', '**/*_test.*', '**/test_*', '**/tests/**', '**/androidTest/**', '**/__tests__/**', '**/*.test.*', '**/*.spec.*', '**/node_modules/**'].map((path) => `:(exclude,glob)${path}`);
-const TEST = /(?:^|\/)(?:\w*Test|tests?|testFixtures|__tests__)\/|(?:^|\/)test_[^/]*$|(?:\.test|\.spec|_test|Test)\.\w+$/;
 const KEY = '(R\\.(string|plurals)\\.|@string/)[A-Za-z0-9_]+';
 const ENTRY = /<(string|plurals)\b[^>]*?\bname="(\w+)"[^>]*>([\s\S]*?)<\/\1>/g;
 const LITERAL = /(["'`])((?:(?!\1)[^\\\n]|\\.){3,120})\1|>([^<>{}\n]{3,120})</g;
 const LIKE_A_TEXT = /^(?=.*\p{Ll})[\p{Lu}\p{Extended_Pictographic}]/u;
 const MAIN_PAGE = /^(?:destination|tab|nav)_/;
 const QUOTED = /[“”"„«]([^“”"„«»]+)[“”"»]/g;
+const MAX_CHANGED = 40;
 const MAX_NEAR = 15;
+const MAX_NAME = 80;
 const MAX_NAMES = 25;
 const NEAREST = 5;
 const SHARE_OF_ONE_FILE = 1 / 8;
 const TOO_LITTLE = 400;
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-
 const withoutTags = (text) => text.replace(/<\/?[a-z][^<>\n]*>/gi, ' ');
 
 export function asRead(text) {
-  return text
-    .replace(/&(?:#(\d+)|#x([0-9a-f]+)|(\w+));/gi, (all, decimal, hex, name) => (name ? ENTITIES[name] ?? all : String.fromCodePoint(Number.parseInt(decimal ?? hex, decimal ? 10 : 16))))
+  return unescaped(text)
     .replace(/\\u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(Number.parseInt(code, 16)))
     .replace(/\\n/g, ' ')
     .replace(/\\(["'@?])/g, '$1')
@@ -32,16 +32,16 @@ export function asRead(text) {
     .trim();
 }
 
-function linesOf(git, args) {
+function grep(git, ...args) {
   try {
-    return git(...args).split('\n').filter(Boolean);
+    return git('-c', 'grep.lineNumber=false', '-c', 'grep.column=false', '-c', 'core.quotePath=false', 'grep', '--no-color', '-I', ...args).split('\n').filter(Boolean);
   } catch (error) {
     if (error.status === 1) return [];
     throw error;
   }
 }
 
-const everyLine = (git, sha, paths) => linesOf(git, ['grep', '-h', '-I', '-e', '', sha, '--', ...paths]).join('\n');
+const everyLine = (git, sha, paths) => grep(git, '-h', '-e', '', sha, '--', ...paths).join('\n');
 
 function literalsIn(content) {
   return [...content.matchAll(LITERAL)]
@@ -56,9 +56,13 @@ export function namesOf(git, sha) {
   return { entries, texts, all: [...entries.map(({ text }) => text), asRead(code), asRead(withoutTags(code))].join('\n') };
 }
 
-export function goneIn(diff) {
-  const lines = diff.split('\n').filter((line) => /^-(?!-- )/.test(line)).map((line) => line.slice(1)).join('\n');
-  return [lines, withoutTags(lines)].map(asRead).join('\n');
+function linesWith(sign, diff) {
+  return diff.split('\n').filter((line) => line.startsWith(sign) && !line.startsWith(`${sign.repeat(3)} `)).map((line) => line.slice(1)).join('\n');
+}
+
+export function changedTexts(diff) {
+  const [gone, added] = ['-', '+'].map((sign) => linesWith(sign, diff));
+  return { gone: [gone, withoutTags(gone)].map(asRead).join('\n'), added: literalsIn(added).join('\n') };
 }
 
 function stands(name, all) {
@@ -77,8 +81,8 @@ function nearest(name, texts) {
     .map(({ text }) => `“${text}”`);
 }
 
-export function wrongNames(form, { texts, all, gone = '' }) {
-  const standsIn = (field, name) => stands(name, all) || (field !== 'steps' && stands(name, gone));
+export function wrongNames(form, { texts, all, gone = '', added = '' }) {
+  const standsIn = (field, name) => stands(name, all) || stands(name, added) || (field !== 'steps' && stands(name, gone));
   return Object.entries(form)
     .flatMap(([field, value]) => [value].flat().map((text, index) => [field, Array.isArray(value) ? `${field}[${String(index)}]` : field, text]))
     .filter(([, , text]) => typeof text === 'string')
@@ -93,11 +97,11 @@ export function wrongNames(form, { texts, all, gone = '' }) {
 }
 
 const nameOf = (path) => path.split('/').at(-1).replace(/\.\w+$/, '');
-const isCode = (path) => CODE.includes(path.split('.').at(-1)) && !TEST.test(path);
+const isCode = (path) => CODE.includes(path.split('.').at(-1)) && !isTest(path);
 
 function keysIn(git, sha, paths) {
   if (paths.length === 0) return [];
-  return linesOf(git, ['grep', '-I', '-o', '-E', '-e', KEY, sha, '--', ...paths.map((path) => `:(literal)${path}`)]).map((line) => {
+  return grep(git, '-o', '-E', '-e', KEY, sha, '--', ...paths.map((path) => `:(literal)${path}`)).map((line) => {
     const [, path, key] = line.split(':');
     return { path, key: key.split(/[./]/).at(-1) };
   });
@@ -105,9 +109,9 @@ function keysIn(git, sha, paths) {
 
 export function namesNear(git, sha, changed, { entries }, most) {
   const known = new Map(entries.map(({ key, text }) => [key, text]));
-  const code = changed.filter(isCode);
+  const code = changed.filter(isCode).slice(0, MAX_CHANGED);
   const names = [...new Set(code.map(nameOf))].filter((name) => name.length > 4).slice(0, MAX_NAMES);
-  const near = names.length === 0 ? [] : linesOf(git, ['grep', '-l', '-I', '-w', '-F', ...names.flatMap((name) => ['-e', name]), sha, '--', ...CODE.map((kind) => `*.${kind}`), ...NOT_TESTS])
+  const near = names.length === 0 ? [] : grep(git, '-l', '-w', '-F', ...names.flatMap((name) => ['-e', name]), sha, '--', ...CODE.map((kind) => `*.${kind}`), ...NOT_TESTS)
     .map((line) => line.slice(line.indexOf(':') + 1))
     .filter((path) => !changed.includes(path));
   const keys = keysIn(git, sha, [...code, ...near]);
@@ -123,7 +127,7 @@ export function namesNear(git, sha, changed, { entries }, most) {
   return groups.flatMap(([title, texts]) => {
     const lines = [`In ${title}:`];
     for (const text of texts) {
-      if (!text || told.has(text) || left < text.length + 3) continue;
+      if (!text || text.length > MAX_NAME || told.has(text) || left < text.length + 3) continue;
       told.add(text);
       left -= text.length + 3;
       lines.push(`- ${text}`);
@@ -132,24 +136,25 @@ export function namesNear(git, sha, changed, { entries }, most) {
   }).join('\n\n');
 }
 
-const rank = (path) => (TEST.test(path) ? 2 : /\.(?:md|txt|svg|lock)$/.test(path) ? 1 : 0);
+const rank = (path) => (isTest(path) ? 2 : /\.(?:md|txt|svg|lock)$/.test(path) ? 1 : 0);
 
 export function cutChange(diff, most) {
   const files = diff.split(/^(?=diff --git )/m).filter(Boolean).map((text) => ({ text, path: /^diff --git .* b\/(.*)$/m.exec(text)?.[1] ?? '' }));
   if (diff.length <= most) return { shown: diff, cut: [], left: [] };
   const each = Math.floor(most * SHARE_OF_ONE_FILE);
-  const cut = [];
-  const left = [];
   let room = most;
-  const shown = [...files].sort((a, b) => rank(a.path) - rank(b.path)).flatMap(({ text, path }) => {
-    const part = text.slice(0, Math.min(each, room));
-    if (part.length < Math.min(text.length, TOO_LITTLE)) {
-      left.push(path);
-      return [];
-    }
-    room -= part.length;
-    if (part.length < text.length) cut.push(path);
-    return [part.length < text.length ? `${part}\n[… the rest of ${path} is cut off]\n` : part];
+  const take = (length) => {
+    const taken = Math.min(length, room);
+    room -= taken;
+    return taken;
+  };
+  const first = files.sort((a, b) => rank(a.path) - rank(b.path)).map((file) => {
+    const length = Math.min(file.text.length, each);
+    return { ...file, shown: Math.min(length, room) < Math.min(file.text.length, TOO_LITTLE) ? 0 : take(length) };
   });
-  return { shown: shown.join(''), cut, left };
+  const all = first.map((file) => ({ ...file, shown: file.shown > 0 ? file.shown + take(file.text.length - file.shown) : 0 }));
+  const left = all.filter(({ shown }) => shown === 0);
+  const cut = all.filter(({ shown, text }) => shown > 0 && shown < text.length);
+  const told = all.map((file) => `${file.text.slice(0, file.shown)}${cut.includes(file) ? `\n[… the rest of ${file.path} is cut off]\n` : ''}`);
+  return { shown: told.join(''), cut: cut.map(({ path }) => path), left: left.map(({ path }) => path) };
 }

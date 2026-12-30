@@ -2,7 +2,7 @@ import { lineOf } from '../lib/evidence.mjs';
 import { policy } from '../lib/form.mjs';
 import { plain } from '../lib/judge.mjs';
 import { changeIn, keptCopy } from './kept.mjs';
-import { cutChange, goneIn, namesNear, namesOf } from './names.mjs';
+import { changedTexts, cutChange, namesNear, namesOf } from './names.mjs';
 
 const MERGED = 'This is merged already. It may have been merged without a review, and it is not known whether it is out yet.\n\n';
 
@@ -35,7 +35,7 @@ function changeFor({ git, start }, sha, most) {
   const { shown, cut, left } = cutChange(diff, most);
   const more = [...cut.map((path) => `- ${path}: only its beginning is here`), ...left.map((path) => `- ${path}: not here`)];
   const told = more.length > 0 ? `This is not the whole change, which is too long. Do not guess what the rest does.\n${more.slice(0, 60).join('\n')}\n\n` : '';
-  return { files: change.files(), gone: goneIn(diff), text: `${told}${change.stat('--stat-width=120', '--stat-count=60')}\n\n${shown}` };
+  return { files: change.files(), texts: changedTexts(diff), text: `${told}${change.stat('--stat-width=120', '--stat-count=60')}\n\n${shown}` };
 }
 
 export function materialFor(repo, pr, { evidence }) {
@@ -53,5 +53,5 @@ export function materialFor(repo, pr, { evidence }) {
     ...(near ? [part('names', near)] : []),
     part('change', change.text),
   ];
-  return { text: `\n\n${parts.join('\n\n')}`, names: { ...names, gone: change.gone } };
+  return { text: `\n\n${parts.join('\n\n')}`, names: { ...names, ...change.texts } };
 }

@@ -1,22 +1,16 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { policy } from '../lib/form.mjs';
-import { gitLimit, onceMoreWhenLate, reasonOf } from './git.mjs';
+import { gitIn, reasonOf } from './git.mjs';
 import { log } from './log.mjs';
 
 const { repo, branch } = policy.tool;
 const ADDRESS = `https://github.com/${repo}`;
 export const HERE = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 
-function git(cwd, ...args) {
-  const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...env } = process.env;
-  return onceMoreWhenLate(`git ${args[0]}`, () =>
-    execFileSync('git', ['--no-optional-locks', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: gitLimit(), env: { ...env, GIT_TERMINAL_PROMPT: '0' } }).trim(),
-  );
-}
+const git = (cwd, ...args) => gitIn(cwd, { before: ['--no-optional-locks'] })(...args);
 
 function newestCommit() {
   try {

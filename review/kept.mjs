@@ -1,13 +1,15 @@
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { policy } from '../lib/form.mjs';
 import { short } from '../lib/judge.mjs';
-import { onceMoreWhenLate, reasonOf, sh, wasLate } from './git.mjs';
+import { gitIn, onceMoreWhenLate, reasonOf, sh, wasLate } from './git.mjs';
 import { log } from './log.mjs';
 
 const BASE = 'refs/kept/base/';
 const DEFAULT = 'refs/kept/default';
+const TAKEN = '75';
+const LEFT_BEHIND_MS = 6 * 60 * 60_000;
 
 export function placeOf(repo) {
   return join(process.env['XDG_CACHE_HOME'] || join(homedir(), '.cache'), 'review-pr', 'repositories', `${repo}.git`);
@@ -15,11 +17,20 @@ export function placeOf(repo) {
 
 const whichOne = (kept) => statSync(kept, { throwIfNoEntry: false })?.ino;
 
+function clearWhatWasLeft(folder) {
+  const old = (path) => Date.now() - (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > LEFT_BEHIND_MS;
+  for (const path of readdirSync(folder).filter((name) => name.startsWith('new-')).map((name) => join(folder, name)).filter(old)) {
+    log(`${path} was left by a run that was stopped, so it is removed`);
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
 function make(repo, kept, instead) {
   mkdirSync(dirname(kept), { recursive: true });
+  clearWhatWasLeft(dirname(kept));
   const beside = mkdtempSync(join(dirname(kept), 'new-'));
   try {
-    sh('gh', ['repo', 'clone', repo, join(beside, 'copy'), '--', '--quiet', '--bare']);
+    sh('git', ['clone', '--quiet', '--bare', '-c', 'credential.helper=!gh auth git-credential', `https://github.com/${repo}.git`, join(beside, 'copy')]);
     if (whichOne(kept) !== instead) return;
     if (instead) renameSync(kept, join(beside, 'old'));
     renameSync(join(beside, 'copy'), kept);
@@ -30,8 +41,23 @@ function make(repo, kept, instead) {
   }
 }
 
-function runIn(folder, name = 'git', before = []) {
-  return (...args) => onceMoreWhenLate(`git ${args.find((arg) => /^[a-z]/.test(arg))}`, () => sh(name, [...before, ...args], folder));
+function needsFlock() {
+  try {
+    sh('flock', ['--version']);
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.status === 127) throw new Error('review-pr needs the commands timeout (coreutils) and flock (util-linux 2.34 or later), so nothing was done');
+    throw error;
+  }
+}
+
+function isSound(git) {
+  try {
+    git('fsck', '--connectivity-only', '--no-dangling', '--no-progress');
+    return true;
+  } catch (error) {
+    if (wasLate(error)) throw error;
+    return false;
+  }
 }
 
 export function changeIn(git, from, to) {
@@ -45,9 +71,19 @@ export function changeIn(git, from, to) {
 }
 
 export function keptCopy(repo, pr) {
+  needsFlock();
   const kept = placeOf(repo);
-  const git = runIn(kept, 'git', ['--git-dir', kept]);
-  const alone = runIn(undefined, 'flock', ['--no-fork', `${kept}.lock`, 'git', '--git-dir', kept, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false']);
+  const git = gitIn(undefined, { before: ['--git-dir', kept] });
+  const locked = (...how) => gitIn(undefined, { command: 'flock', before: ['--no-fork', ...how, `${kept}.lock`, 'git', '--git-dir', kept, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false'] });
+  const alone = (...args) => {
+    try {
+      return locked('--nonblock', '--conflict-exit-code', TAKEN)(...args);
+    } catch (error) {
+      if (String(error.status) !== TAKEN) throw error;
+      log(`another review is fetching ${repo}, so this one waits for it`);
+      return locked()(...args);
+    }
+  };
   const found = whichOne(kept);
   const makeIt = () => onceMoreWhenLate(`the copy of ${repo}`, () => make(repo, kept, found));
   const fetch = (...what) => alone('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', ...what);
@@ -65,8 +101,11 @@ export function keptCopy(repo, pr) {
     start = bring();
   } catch (error) {
     if (!found || wasLate(error)) throw error;
-    log(`the kept copy of ${repo} did not do, so it is made anew: ${reasonOf(error)}`);
-    makeIt();
+    if (isSound(git)) log(`the newest of ${repo} did not come, so it is asked for once more: ${reasonOf(error)}`);
+    else {
+      log(`the kept copy of ${repo} is damaged, so it is made anew: ${reasonOf(error)}`);
+      makeIt();
+    }
     start = bring();
   }
   if (start === pr.head.sha) throw new Error(`#${String(pr.number)} has nothing that ${pr.base.ref} does not have already`);
@@ -82,7 +121,7 @@ function holdsExactly(git, sha) {
 }
 
 function putTree({ alone, code, sha }) {
-  const git = runIn(code);
+  const git = gitIn(code);
   if (existsSync(code)) {
     if (holdsExactly(git, sha)) return git;
     rmSync(code, { recursive: true, force: true });

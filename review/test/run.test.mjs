@@ -19,13 +19,8 @@ const BODY = '## 📸 Evidence\n\n- badge-shows (screenshot): The lock badge sho
 const restoreEnvironment = rememberEnvironment();
 
 const FAKE_GH = `#!/usr/bin/env node
-const { execFileSync } = require('node:child_process');
-const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
+const { readFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
-if (args[0] === 'repo') {
-  execFileSync('git', ['clone', ...args.slice(5), process.env.FAKE_REPO, args[3]]);
-  process.exit(0);
-}
 const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
 if (world.offline) {
   console.error('HTTP 502');
@@ -179,7 +174,7 @@ beforeEach(() => {
     writeFileSync(join(folder, name), text);
     chmodSync(join(folder, name), 0o755);
   }
-  Object.assign(process.env, { PATH: `${folder}:${process.env.PATH}`, FAKE_REPO: repo, FAKE_WORLD: join(folder, 'world.json'), FAKE_ASKED: join(folder, 'asked'), XDG_CACHE_HOME: join(folder, 'cache') });
+  Object.assign(process.env, { PATH: `${folder}:${process.env.PATH}`, FAKE_REPO: repo, FAKE_WORLD: join(folder, 'world.json'), FAKE_ASKED: join(folder, 'asked'), XDG_CACHE_HOME: join(folder, 'cache'), GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${repo}.insteadOf`, GIT_CONFIG_VALUE_0: `https://github.com/${REPO}.git` });
   const home = { full_name: REPO };
   save({
     evidence: true,

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import { prepare } from '../review.mjs';
 
 const folder = mkdtempSync(join(tmpdir(), 'prepare-'));
 const repo = join(folder, 'repo');
+const REPO = 'owner/repo';
 const restoreEnvironment = rememberEnvironment();
 const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: repo, encoding: 'utf8' }).trim();
 const commits = [];
@@ -32,10 +33,7 @@ beforeAll(() => {
   commit('third.txt', 'third\n');
   git('update-ref', 'refs/pull/7/head', 'HEAD');
   git('switch', '--quiet', 'main');
-  writeFileSync(join(folder, 'gh'), '#!/bin/sh\nfrom="$3"\nto="$4"\nshift 5\nexec git clone "$@" "$from" "$to"\n');
-  chmodSync(join(folder, 'gh'), 0o755);
-  writeFileSync(join(folder, 'gitconfig'), '[color]\n\tui = always\n[diff]\n\texternal = false\n');
-  process.env.PATH = `${folder}:${process.env.PATH}`;
+  writeFileSync(join(folder, 'gitconfig'), `[color]\n\tui = always\n[diff]\n\texternal = false\n[url "${repo}"]\n\tinsteadOf = https://github.com/${REPO}.git\n`);
   process.env.XDG_CACHE_HOME = join(folder, 'cache');
   process.env.GIT_CONFIG_GLOBAL = join(folder, 'gitconfig');
 });
@@ -50,7 +48,7 @@ function prepared(reviews) {
   const out = mkdtempSync(join(folder, 'out-'));
   const rounds = roundsFrom(reviews, 7, [{ commit: TOOL, since: '2026-12-01T00:00:00Z' }]);
   const pr = { number: 7, title: 't', body: '', head: { sha: commits.at(-1) }, base: { ref: 'main' } };
-  prepare(repo, pr, { rounds, findings: findingsFrom(rounds, []) }, out);
+  prepare(REPO, pr, { rounds, findings: findingsFrom(rounds, []) }, out);
   return (name) => readFileSync(join(out, name), 'utf8');
 }
 
@@ -87,7 +85,7 @@ it('does not count from a look at only the claims, which saw no code', () => {
 
 it('refuses a change that is in the base branch already', () => {
   const merged = { number: 7, title: 't', body: '', head: { sha: commits[0] }, base: { ref: 'main' } };
-  expect(() => prepare(repo, merged, { rounds: [], findings: [] }, mkdtempSync(join(folder, 'out-')))).toThrow('nothing that main does not have');
+  expect(() => prepare(REPO, merged, { rounds: [], findings: [] }, mkdtempSync(join(folder, 'out-')))).toThrow('nothing that main does not have');
 });
 
 it('shows the whole change when the last reviewed commit is gone', () => {

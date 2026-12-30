@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cutChange, goneIn, namesNear, namesOf, wrongNames } from '../names.mjs';
+import { changedTexts, cutChange, namesNear, namesOf, wrongNames } from '../names.mjs';
 
 const FILES = {
   'app/res/values/strings.xml': `<resources>
@@ -18,6 +18,7 @@ const FILES = {
   'app/Shell.kt': 'fun Shell() { Text(stringResource(R.string.save_all)); SavePage() }',
   'app/Other.kt': 'fun Other() { Text(stringResource(R.string.far)) }',
   'web/page.ts': "export const page = `<h1>Your money</h1><button title=\"Show the graph\">${count > 3 ? 'More of it' : 'Less'}</button>`;",
+  'web/odd.js': "const odd = ['&#x110000;', '&#99999999;', 'Odd'];",
   'web/test/page.test.ts': "click('Only in a test');",
 };
 const folder = mkdtempSync(join(tmpdir(), 'names-'));
@@ -53,9 +54,22 @@ describe('names between quotes', () => {
   });
 
   it('may be one that the change takes away, but not on the way there', () => {
-    const gone = goneIn('--- a/strings.xml\n+++ b/strings.xml\n-    <string name="old">🗣️ Old &amp; gone</string>\n+    <string name="new">New</string>\n');
-    expect(wrongNames({ before: 'There was “🗣️ Old & gone”.', tryThis: 'Look: no “Old & gone”.' }, { ...names, gone })).toEqual([]);
-    expect(wrongNames({ before: 'There was “New”.', steps: ['Tap “Old & gone”.'] }, { ...names, gone })).toHaveLength(2);
+    const both = { ...names, ...changedTexts('--- a/strings.xml\n+++ b/strings.xml\n-    <string name="old">🗣️ Old &amp; gone</string>\n+    <string name="new">New</string>\n') };
+    expect(wrongNames({ before: 'There was “🗣️ Old & gone”.', tryThis: 'Look: no “Old & gone”.' }, both)).toEqual([]);
+    expect(wrongNames({ before: 'There was “strings.xml”.', steps: ['Tap “Old & gone”.'] }, both)).toHaveLength(2);
+  });
+
+  it('may be one that the change writes in code of an app', () => {
+    const both = { ...names, ...changedTexts('+++ b/App.swift\n+    Button("Save it all") { saveItAll() }\n') };
+    expect(wrongNames({ steps: ['Tap “Save it all”.'] }, both)).toEqual([]);
+    expect(wrongNames({ steps: ['Tap “saveItAll”.'] }, both)).toHaveLength(1);
+  });
+
+  it('are read whatever stands in the code, and whatever the git settings', () => {
+    expect(wrong('Tap “Odd”.')).toEqual([]);
+    const loud = (...args) => git('-c', 'grep.lineNumber=true', '-c', 'grep.column=true', '-c', 'color.ui=always', ...args);
+    expect(namesOf(loud, sha)).toEqual(names);
+    expect(namesNear(loud, sha, ['app/SavePage.kt'], names, 1000)).toBe(namesNear(git, sha, ['app/SavePage.kt'], names, 1000));
   });
 
   it('leave alone what is in no quotes, and what is not a text', () => {
@@ -88,6 +102,14 @@ describe('a change that is too long', () => {
   it('is shown whole when it fits', () => {
     const diff = file('a.mjs', 100) + file('b.md', 100);
     expect(cutChange(diff, 1000)).toEqual({ shown: diff, cut: [], left: [] });
+  });
+
+  it('uses all the room there is', () => {
+    const { shown, cut } = cutChange(file('a.mjs', 5000), 4800);
+    expect(shown.length).toBeGreaterThan(4800);
+    expect(cut).toEqual(['a.mjs']);
+    const three = cutChange(file('a.mjs', 3000) + file('b.mjs', 3000) + file('test/c.mjs', 3000), 8000);
+    expect(three).toMatchObject({ cut: ['test/c.mjs'], left: [] });
   });
 
   it('keeps the code before the notes and the tests, and says what is cut or left out', () => {
