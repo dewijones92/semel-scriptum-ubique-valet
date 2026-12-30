@@ -211,7 +211,6 @@ function codeReview({ repo, pr, before, by, folder }) {
 function twiceLook(folder) {
   const read = () => readFileSync(join(folder, 'change.diff'), 'utf8');
   return {
-    kind: 'twice',
     prompt: 'twice.md',
     schema: twiceSchema,
     adds: () => addedLines(read()),
