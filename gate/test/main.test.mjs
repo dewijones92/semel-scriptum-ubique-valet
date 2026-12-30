@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { encode, newRecord } from '../../lib/form.mjs';
+import { encode, newRecord, newWords } from '../../lib/form.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const REPO = 'owner/repo';
@@ -44,7 +44,7 @@ const TOOL = 'd'.repeat(40);
 const NEWER = 'e'.repeat(40);
 const push = (after, timestamp) => ({ after, timestamp, ref: 'refs/heads/main', activity_type: 'pr_merge' });
 
-function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { full_name: REPO } } } }, number = '', pr = {}, reviews = [], missing = [], later, evidence = false, absent = SWITCH, pushes = [push(TOOL, '2026-12-23T09:00:00Z')] } = {}) {
+function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { full_name: REPO } } } }, number = '', pr = {}, reviews = [], missing = [], later, evidence = false, comments = [words], absent = SWITCH, pushes = [push(TOOL, '2026-12-23T09:00:00Z')] } = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'gate-'));
   writeFileSync(join(folder, 'gh'), FAKE_GH);
   chmodSync(join(folder, 'gh'), 0o755);
@@ -54,7 +54,7 @@ function gate({ event = { pull_request: { number: 7, head: { sha: HEAD, repo: { 
     [HISTORY]: pushes,
     [`${at}/commits`]: [{ sha: HEAD }],
     [`${at}/reviews`]: reviews,
-    [`repos/${REPO}/issues/7/comments`]: [],
+    [`repos/${REPO}/issues/7/comments`]: comments,
     [`repos/${REPO}/commits/${HEAD}/pulls`]: [{ number: 7, state: 'open', head: { sha: HEAD } }],
     graphql: { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } },
   };
@@ -94,6 +94,20 @@ const sound = {
   body: encode(newRecord({ number: 7, head: { sha: HEAD }, base: { ref: 'main' } }, 1, { family: 'claude', tool: TOOL }, { summary: 'The change is sound.', findings: [], earlier: [] })),
 };
 
+const words = {
+  id: 2,
+  author_association: 'OWNER',
+  updated_at: '2026-12-23T10:05:00Z',
+  html_url: 'https://example.test/2',
+  body: encode(
+    newWords({ number: 7, head: { sha: HEAD }, base: { ref: 'main' } }, { family: 'claude', tool: TOOL }, {
+      title: 'A lock for the player', what: 'A button that keeps the picture safe.', before: 'A touch stopped the film.', now: 'You can lock the picture.',
+      why: 'Small hands touch everything.', when: 'With the next update.', noticeable: false, steps: [], tryThis: '',
+    }),
+    'words',
+  ),
+};
+
 describe('the gate sets one status on the newest commit', () => {
   it('says what to run when there is no review', () => {
     const { statuses, status, summary } = gate();
@@ -107,6 +121,13 @@ describe('the gate sets one status on the newest commit', () => {
   it('passes a sound review, from each kind of event', () => {
     const events = [{ event: { pull_request: { number: 7 } } }, { event: { issue: { number: 7, pull_request: {} } } }, { event: {}, number: '7' }];
     for (const one of events) expect(gate({ ...one, reviews: [sound] }).statuses).toMatchObject([{ state: 'success' }]);
+  });
+
+  it('stays red without the ending in plain words, and turns green when that comment is written or edited', () => {
+    const event = (action) => ({ action, issue: { number: 7, pull_request: {} }, comment: {} });
+    expect(gate({ reviews: [sound], comments: [], event: event('deleted') }).statuses).toMatchObject([{ state: 'failure', description: '❌ Nothing else blocks, but aaaaaaa has no ending in plain words yet. Run: review-pr 7' }]);
+    for (const action of ['created', 'edited']) expect(gate({ reviews: [sound], event: event(action) }).statuses).toMatchObject([{ state: 'success' }]);
+    expect(gate({ reviews: [], comments: [words] }).statuses).toMatchObject([{ state: 'failure' }]);
   });
 
   it('never leaves an old pass standing when something cannot be read', () => {

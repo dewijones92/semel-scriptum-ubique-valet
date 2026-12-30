@@ -43,15 +43,19 @@ const REVIEWERS = {
   },
 };
 
-let running = null;
+const running = new Set();
 
-export function stopReviewer() {
-  if (!running) return;
+function stop({ pid }) {
+  if (!pid) return;
   try {
-    process.kill(-running.pid, 'SIGKILL');
+    process.kill(-pid, 'SIGKILL');
   } catch (error) {
     if (error.code !== 'ESRCH') throw error;
   }
+}
+
+export function stopReviewers() {
+  running.forEach(stop);
 }
 
 export function familyFrom(env) {
@@ -75,21 +79,25 @@ export function formFrom(answer) {
 function outputOf(command, args, { cwd, input, timeout }) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    running = child;
+    running.add(child);
     let late = false;
     const timer = setTimeout(() => {
       late = true;
-      stopReviewer();
+      stop(child);
     }, timeout);
     const out = [];
     const err = [];
     child.stdout.on('data', (chunk) => out.push(chunk));
     child.stderr.on('data', (chunk) => err.push(chunk));
     child.stdin.on('error', () => undefined);
-    child.on('error', reject);
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      running.delete(child);
+      reject(error);
+    });
     child.on('close', (code) => {
       clearTimeout(timer);
-      running = null;
+      running.delete(child);
       const said = Buffer.concat(out).toString('utf8');
       if (late) reject(new Error(`${command} took too long and was stopped`));
       else if (code !== 0 && !said.includes('{"'))

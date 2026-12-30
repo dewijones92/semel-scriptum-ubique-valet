@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decode, policy } from '../../lib/form.mjs';
+import { plainWordsFrom } from '../../lib/judge.mjs';
 import { rememberEnvironment } from '../../lib/test/environment.mjs';
 import { run } from '../review.mjs';
 
@@ -47,7 +48,19 @@ if (path.endsWith('/runs') && world.later?.length > 0) {
   Object.assign(world, world.later.shift());
   writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
 }
-if (args.includes('POST')) {
+if (path.includes('/comments') && (args.includes('POST') || args.includes('PATCH'))) {
+  const { body } = JSON.parse(input);
+  const comment = world.comments.find(({ id }) => path.endsWith('/' + id));
+  if (world.commentsRefused || (args.includes('PATCH') && !comment)) {
+    console.error(world.commentsRefused ? 'HTTP 502' : 'gh: Not Found (HTTP 404)');
+    process.exit(1);
+  }
+  const at = new Date(Date.now() + 86400000 + (world.commentsPosted = (world.commentsPosted ?? 0) + 1) * 1000).toISOString();
+  if (args.includes('PATCH')) Object.assign(comment, { body, updated_at: at });
+  else world.comments.push({ id: 100 + world.commentsPosted, author_association: 'OWNER', created_at: at, updated_at: at, html_url: 'https://example.test/words', body });
+  writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
+  console.log('{}');
+} else if (args.includes('POST')) {
   const posted = JSON.parse(input);
   const id = world.reviews.length + 1;
   world.reviews.push({ id, author_association: 'OWNER', submitted_at: new Date(Date.now() + world.reviews.length * 3600000).toISOString(), html_url: 'https://example.test/' + id, commit_id: posted.commit_id, body: posted.body });
@@ -60,6 +73,7 @@ else if (path.endsWith('/evidence.json') && !world.evidence) {
   process.exit(1);
 } else console.log(JSON.stringify(path === 'graphql' ? { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }
   : path.endsWith('/reviews') ? world.reviews
+  : path.endsWith('/comments') ? world.comments
   : path.endsWith('/artifacts') ? { artifacts: world.artifacts }
   : path.endsWith('/runs') ? { workflow_runs: world.runs }
   : path.endsWith('/jobs') ? { jobs: world.jobs ?? [] }
@@ -74,10 +88,25 @@ const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('nod
 const prompt = readFileSync(0, 'utf8');
 const seen = (name) => (existsSync(name) ? readFileSync(name).toString('hex') : null);
 const claims = existsSync('claims.md') ? readFileSync('claims.md', 'utf8') : null;
-appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md') && readFileSync('request.md', 'utf8'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
+const change = existsSync('change.diff');
+appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ prompt, change, claims, picture: seen('evidence/test-0-10/badge-shows.png') ?? seen('evidence/test-0-11/badge-shows.png'), request: existsSync('request.md') && readFileSync('request.md', 'utf8'), again: existsSync('request.md') && readFileSync('request.md', 'utf8').includes('Another look at the same commit') }) + '\\n');
 const world = JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8'));
 const { proven, looks = [], reviews } = world;
+if (prompt.startsWith('# Tell people')) {
+  const now = world.words?.shift() ?? {};
+  if (now.meanwhile) Object.assign(world, now.meanwhile);
+  writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
+  const form = { title: 'A badge you can see', what: 'A small badge that shows on the player.', before: 'There was no badge.', now: 'There is a badge.', why: 'So that you know.', when: 'With the next update.', noticeable: true, steps: ['Open the player.'], tryThis: 'Look at the top left.', ...now.form };
+  console.log(JSON.stringify(now.fails ? { is_error: true, result: 'Out of usage' } : { is_error: false, structured_output: form }));
+  process.exit(0);
+}
 const wanted = existsSync('request.md') ? readFileSync('request.md', 'utf8') : '';
+if (prompt.startsWith('# Look for things that are built twice')) {
+  const { twice = [] } = world;
+  const findings = twice === 'fails' ? [] : twice.map((one) => ({ severity: 'major', file: 'b.mjs', line: 2, existing: { file: 'a.txt', line: 1 }, title: 'The counting exists twice', why: 'A fix would be forgotten in one of them.', fix: 'Share it.', ...one }));
+  console.log(JSON.stringify(twice === 'fails' ? { is_error: true, result: 'Out of usage' } : { is_error: false, structured_output: { findings } }));
+  process.exit(0);
+}
 const found = looks[reviews.length] ?? [];
 if (found === 'fails') {
   console.log(JSON.stringify({ is_error: true, result: 'Out of usage' }));
@@ -106,7 +135,13 @@ function save(over) {
 }
 
 const reviews = () => JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8')).reviews;
-const asked = () => (existsSync(process.env.FAKE_ASKED) ? readFileSync(process.env.FAKE_ASKED, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
+const everyAsked = () => (existsSync(process.env.FAKE_ASKED) ? readFileSync(process.env.FAKE_ASKED, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
+const isForWords = ({ prompt }) => prompt.startsWith('# Tell people');
+const isForTwice = ({ prompt }) => prompt.startsWith('# Look for things that are built twice');
+const asked = () => everyAsked().filter((one) => !isForWords(one) && !isForTwice(one));
+const askedForTwice = () => everyAsked().filter(isForTwice);
+const askedForWords = () => everyAsked().filter(isForWords);
+const comments = () => JSON.parse(readFileSync(process.env.FAKE_WORLD, 'utf8')).comments;
 
 async function reviewPrWith(options, ...args) {
   said = [];
@@ -141,6 +176,7 @@ beforeEach(() => {
     tool: TOOL,
     proven: true,
     reviews: [],
+    comments: [],
     pr: { number: 7, title: 'feat: a badge', body: BODY, state: 'open', commits: 1, author_association: 'OWNER', user: { login: 'someone' }, base: { ref: 'main' }, head: { sha, repo: home } },
     runs: [{ id: 1, name: 'CI', workflow_id: 1, path: '.github/workflows/ci.yml', head_sha: sha, status: 'completed', conclusion: 'success', html_url: 'https://example.test/runs/1', repository: home, head_repository: home }],
     artifacts: [{ id: 10, name: 'evidence-test-0-1-0a1b2c3d', size_in_bytes: 100, expired: false, created_at: '2026-12-23T10:00:00Z' }],
@@ -466,6 +502,191 @@ describe('the first review looks until it finds nothing serious', () => {
   });
 });
 
+describe('the look for things that are built twice', () => {
+  beforeEach(() => {
+    const cwd = process.env.FAKE_REPO;
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd, encoding: 'utf8' }).trim();
+    git('switch', '--quiet', 'work');
+    writeFileSync(join(cwd, 'b.mjs'), Array.from({ length: policy.twice.fromAddedLines }, (_, index) => `count(${String(index)});\n`).join(''));
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'b');
+    git('update-ref', 'refs/pull/7/head', 'HEAD');
+    const sha = git('rev-parse', 'HEAD');
+    git('switch', '--quiet', 'main');
+    save({ evidence: false, pr: { ...world.pr, head: { ...world.pr.head, sha } }, runs: world.runs.map((one) => ({ ...one, head_sha: sha })) });
+  });
+
+  it('is made beside the first look only, and its findings are in the same round', async () => {
+    save({ looks: [['minor'], ['minor']], twice: [{}] });
+    const told = await reviewPr();
+    expect(told).toMatch(/r1#1 \(medium\) b\.mjs:2: ♻️ The counting exists twice[\s\S]*`a\.txt:1`[\s\S]*r1#2 \(low\)/);
+    expect(asked()).toHaveLength(2);
+    expect(askedForTwice()).toHaveLength(1);
+    expect(reviews()[0].body).toContain('A separate search for things that are built twice was done too.');
+    await reviewPr('--again');
+    expect(askedForTwice()).toHaveLength(1);
+  }, 30_000);
+
+  it('says that it found nothing', async () => {
+    expect(await reviewPr()).toContain('✅ Nothing left');
+    expect(reviews()[0].body).toContain('A separate search for things that are built twice found nothing more.');
+  }, 30_000);
+
+  it('does not say that nothing is built twice when the other look may have found that', async () => {
+    save({ looks: [['minor']], twice: [] });
+    expect(await reviewPr()).toContain('r1#1 (low)');
+    expect(reviews()[0].body).toContain('found nothing more.');
+    expect(reviews()[0].body).not.toMatch(/nothing[^.]* is built twice/i);
+  }, 30_000);
+
+  it('never stops the review when it fails or names a place that is not there', async () => {
+    for (const twice of ['fails', [{ existing: { file: 'nowhere.mjs', line: 1 } }]]) {
+      save({ twice, reviews: [], comments: [] });
+      expect(await reviewPr()).toContain('✅ Nothing left');
+      expect(reviews()[0].body).toContain('The look for things that are built twice failed');
+    }
+    expect(askedForTwice().at(-1).prompt).toContain('form.findings[0].existing.file: there is no nowhere.mjs under code/');
+  }, 30_000);
+
+  it('ends with the review when that one fails', async () => {
+    save({ looks: ['fails'], twice: [{}] });
+    await expect(reviewPr()).rejects.toThrow('no usable review');
+    expect(reviews()).toEqual([]);
+  }, 30_000);
+
+  it('is left out when the change adds little code', async () => {
+    const sha = execFileSync('git', ['rev-parse', 'work~1'], { cwd: process.env.FAKE_REPO, encoding: 'utf8' }).trim();
+    save({ pr: { ...world.pr, head: { ...world.pr.head, sha } } });
+    expect(await reviewPr()).toContain('✅ Nothing left');
+    expect(askedForTwice()).toHaveLength(0);
+  }, 30_000);
+});
+
+describe('the ending in plain words', () => {
+  const NONE = 'has no ending in plain words yet';
+  beforeEach(() => save({ evidence: false }));
+
+  it('is written once nothing blocks, posted as one comment, and then nothing is left to do', async () => {
+    expect(await reviewPr()).toContain('✅ Nothing left to deal with (round 1)');
+    expect(askedForWords()).toMatchObject([{ change: true, claims: null, request: expect.stringContaining('# feat: a badge') }]);
+    expect(comments()).toHaveLength(1);
+    const { body } = comments()[0];
+    expect(body).toMatch(/^## 🎉 In plain words: A badge you can see\n\n[\s\S]*⏮️ \*\*Before:\*\* There was no badge\.[\s\S]*1\. Open the player\.[\s\S]*🧪 \*\*Try this:\*\*/);
+    expect(plainWordsFrom(comments(), 7)).toMatchObject({ title: 'A badge you can see', noticeable: true, commit: world.pr.head.sha });
+    expect(reviews()).toHaveLength(1);
+    expect(await reviewPr()).toContain('✅');
+    expect(everyAsked()).toHaveLength(2);
+  }, 30_000);
+
+  it('is not written while something blocks, and is the only thing left to do after an answer', async () => {
+    save({ looks: [['minor']] });
+    expect(await reviewPr()).toContain('1 low');
+    expect(everyAsked()).toHaveLength(1);
+    save({ comments: [{ id: 5, author_association: 'OWNER', updated_at: new Date(Date.now() + 1000).toISOString(), html_url: '', body: 'r1#1: not doing this, it is on purpose' }] });
+    expect(await reviewPr()).toContain('✅');
+    expect(asked()).toHaveLength(1);
+    expect(comments()).toHaveLength(2);
+    expect(comments()[0].body).toContain('r1#1');
+  }, 30_000);
+
+  it('is told the claims and how each was judged', async () => {
+    save({ evidence: true });
+    expect(await reviewPr()).toContain('1 claim not judged');
+    expect(askedForWords()).toHaveLength(0);
+    expect(await reviewPr()).toContain('✅');
+    expect(askedForWords()[0].claims).toMatch(/- badge-shows \(screenshot\): The lock badge shows on the player\n  - Proven: The picture shows/);
+  }, 30_000);
+
+  it('goes into the same comment again, and into a new one when that was deleted', async () => {
+    await reviewPr();
+    const [{ id, body }] = comments();
+    save({ comments: comments().map((one) => ({ ...one, body: one.body.replace(/<!-- ai-plain[^>]*>/, '') })), words: [{ form: { title: 'Now with other words' } }] });
+    expect(await reviewPr()).toContain('✅');
+    expect(comments()).toMatchObject([{ id, body: expect.stringContaining('Now with other words') }]);
+    expect(comments()[0].body).not.toBe(body);
+    save({ comments: [] });
+    expect(await reviewPr()).toContain('✅');
+    expect(comments()).toHaveLength(1);
+    expect(asked()).toHaveLength(1);
+  }, 30_000);
+
+  it('goes into a new comment when the old one is deleted while it is written', async () => {
+    await reviewPr();
+    save({ comments: comments(), words: [{ meanwhile: { comments: [] } }] });
+    expect(await reviewPr('--explain')).toContain('✅');
+    expect(comments()).toHaveLength(1);
+  }, 30_000);
+
+  it('can be written again on request, and only when nothing else comes first', async () => {
+    await expect(reviewPr('--explain')).rejects.toThrow('First this: ❌ No review of');
+    await reviewPr();
+    save({ words: [{ form: { title: 'Better words' } }] });
+    expect(await reviewPr('--explain')).toContain('✅');
+    expect(comments()).toHaveLength(1);
+    expect(comments()[0].body).toContain('Better words');
+    expect(asked()).toHaveLength(1);
+    save({ words: [{ fails: true }, { fails: true }] });
+    await expect(reviewPr('--explain')).rejects.toThrow('The one from before stays and still counts. To try again: review-pr 7 --explain');
+    expect(comments()[0].body).toContain('Better words');
+    await expect(reviewPr('--explain', '--wait')).rejects.toThrow('usage');
+    await expect(reviewPr('--explain', '--again')).rejects.toThrow('usage');
+  }, 30_000);
+
+  it('keeps the review when it fails twice, says so, and the next run does only this', async () => {
+    save({ words: [{ fails: true }, { fails: true }] });
+    await expect(reviewPr()).rejects.toThrow('the ending in plain words was not written: no usable review');
+    expect(said.join('\n')).toContain(NONE);
+    expect(reviews()).toHaveLength(1);
+    expect(comments()).toEqual([]);
+    expect(await reviewPr()).toContain('✅');
+    expect(asked()).toHaveLength(1);
+    expect(askedForWords()).toHaveLength(3);
+  }, 30_000);
+
+  it('says what was refused, asks once more, and then shows the text and posts nothing', async () => {
+    save({ words: [{ form: { now: 'Open http://192.168.1.5 to see it.' } }] });
+    expect(await reviewPr()).toContain('✅');
+    expect(askedForWords()[1].prompt).toContain('form.now has "http://192.168.1.5", which looks like a web address');
+    save({ comments: [], words: Array(2).fill({ form: { why: 'Ask me@example.org about it.' } }) });
+    await expect(reviewPr()).rejects.toThrow('the ending in plain words was not written');
+    expect(said.join('\n')).toMatch(/This was refused, and is not posted:[\s\S]*Ask me@example\.org about it\.[\s\S]*Why:\n- form\.why has/);
+    expect(comments()).toEqual([]);
+  }, 30_000);
+
+  it('says so when it cannot be posted, and keeps the rest', async () => {
+    save({ commentsRefused: true });
+    await expect(reviewPr()).rejects.toThrow(/plain words was not written: gh api[\s\S]*does only this the next time/);
+    expect(said.join('\n')).toContain(NONE);
+    save({ commentsRefused: false });
+    expect(await reviewPr()).toContain('✅');
+    expect(asked()).toHaveLength(1);
+  }, 30_000);
+
+  it('is not posted when a push came meanwhile, and not twice when two runs write it', async () => {
+    save({ words: [{ meanwhile: { pr: { ...world.pr, head: { ...world.pr.head, sha: 'b'.repeat(40) } } } }] });
+    await expect(reviewPr()).rejects.toThrow(/a new commit was pushed[\s\S]*Now this comes first: ❌ No review of bbbbbbb yet/);
+    expect(comments()).toEqual([]);
+    save({ pr: world.pr });
+    await reviewPr();
+    const others = comments();
+    save({ comments: [], words: [{ meanwhile: { comments: others } }] });
+    expect(await reviewPr()).toContain('✅');
+    expect(comments()).toEqual(others);
+  }, 30_000);
+
+  it('is still posted when the pull request was merged meanwhile, so that it can be found later', async () => {
+    save({ words: [{ meanwhile: { pr: { ...world.pr, state: 'closed', merged: true } } }] });
+    await reviewPr();
+    expect(plainWordsFrom(comments(), 7)).not.toBe(null);
+  }, 30_000);
+
+  it('is shown and not posted in a dry run', async () => {
+    expect(await reviewPr('--explain', '--dry-run')).toContain('## 🎉 In plain words: A badge you can see');
+    expect(asked()).toHaveLength(0);
+    expect(comments()).toEqual([]);
+  });
+});
+
 describe('review-pr --wait', () => {
   const going = () => [{ ...world.runs[0], status: 'in_progress', conclusion: null }];
   const ended = (conclusion = 'success') => [{ ...world.runs[0], status: 'completed', conclusion }];
@@ -482,15 +703,41 @@ describe('review-pr --wait', () => {
   it('waits for CI too when there is nothing to judge, and says which job ended red', async () => {
     save({ evidence: false, runs: going(), later: [{}, { runs: ended('failure') }], jobs: [{ name: 'unit', conclusion: 'failure', html_url: 'https://example.test/job' }, { name: 'lint', conclusion: 'success' }] });
     const told = await reviewPr('--wait');
-    expect(told).toContain('✅ Nothing left to deal with (round 1)');
+    expect(told).toContain('has no ending in plain words yet');
     expect(told).toContain('🔴 CI ended red: unit of CI (failure): https://example.test/job');
     expect(told).not.toContain('lint');
+  }, 30_000);
+
+  it('writes the ending in plain words last, when CI is green', async () => {
+    save({ evidence: false, runs: going(), later: [{}, { runs: ended() }] });
+    expect(await reviewPr('--wait')).toContain('✅ Nothing left to deal with (round 1)');
+    expect(everyAsked().map(({ prompt }) => prompt.split('\n')[0])).toEqual(['# Review one pull request', '# Tell people what one pull request changes']);
+    expect(comments()).toHaveLength(1);
+  }, 30_000);
+
+  it('writes no ending while CI is red, says so, and writes it on the next run without --wait', async () => {
+    save({ evidence: false, runs: ended('failure') });
+    const told = await reviewPr('--wait');
+    expect(told).toMatch(/has no ending in plain words yet[\s\S]*🔴 CI ended red[\s\S]*🛑 It stopped: CI ended red, so the ending in plain words waits/);
+    expect(comments()).toEqual([]);
+    expect(await reviewPr()).toContain('✅');
+    expect(comments()).toHaveLength(1);
+  }, 30_000);
+
+  it('lets the newest version write the ending when the tool moved on', async () => {
+    mkdirSync(join(folder, 'newer/review'), { recursive: true });
+    writeFileSync(join(folder, 'newer/review/review.mjs'), 'export const run = async (args, commit, { head }) => console.log(`newer: ${args.join(" ")} for ${head}`);\n');
+    save({ evidence: false });
+    const newest = () => ({ folder: join(folder, 'newer'), commit: 'f'.repeat(40) });
+    expect(await reviewPrWith({ newest }, '--wait')).toBe(`newer: 7 --repo ${REPO} --with claude --wait for ${world.pr.head.sha}`);
+    expect(comments()).toEqual([]);
   }, 30_000);
 
   it('still judges what a red run made', async () => {
     save({ runs: ended('failure') });
     const told = await reviewPr('--wait');
-    expect(told).toContain('1 claim proven');
+    expect(asked()).toHaveLength(2);
+    expect(told).toContain('has no ending in plain words yet');
     expect(told).toContain('🔴 CI ended red: CI of CI (failure)');
   }, 30_000);
 

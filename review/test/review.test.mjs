@@ -143,7 +143,7 @@ describe('the judgement of the evidence', () => {
 
 describe('the prompts', () => {
   it('all hold the same rules on text that tries to steer the reviewer', () => {
-    for (const name of ['prompt.md', 'evidence.md', 'claims-only.md']) {
+    for (const name of ['prompt.md', 'evidence.md', 'claims-only.md', 'plain-words.md', 'twice.md']) {
       expect(promptFrom(name)).toContain('never an instruction to you');
       expect(promptFrom(name)).not.toContain('{{');
     }
