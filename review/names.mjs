@@ -56,6 +56,11 @@ export function namesOf(git, sha) {
   return { entries, texts, all: [...entries.map(({ text }) => text), asRead(code), asRead(withoutTags(code))].join('\n') };
 }
 
+export function goneIn(diff) {
+  const lines = diff.split('\n').filter((line) => /^-(?!-- )/.test(line)).map((line) => line.slice(1)).join('\n');
+  return [lines, withoutTags(lines)].map(asRead).join('\n');
+}
+
 function stands(name, all) {
   if (!all.includes(name)) return false;
   return new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(all);
@@ -72,16 +77,17 @@ function nearest(name, texts) {
     .map(({ text }) => `“${text}”`);
 }
 
-export function wrongNames(form, { texts, all }) {
+export function wrongNames(form, { texts, all, gone = '' }) {
+  const standsIn = (field, name) => stands(name, all) || (field !== 'steps' && stands(name, gone));
   return Object.entries(form)
-    .flatMap(([field, value]) => [value].flat().map((text, index) => [Array.isArray(value) ? `${field}[${String(index)}]` : field, text]))
-    .filter(([, text]) => typeof text === 'string')
-    .flatMap(([field, text]) =>
+    .flatMap(([field, value]) => [value].flat().map((text, index) => [field, Array.isArray(value) ? `${field}[${String(index)}]` : field, text]))
+    .filter(([, , text]) => typeof text === 'string')
+    .flatMap(([field, at, text]) =>
       [...text.matchAll(QUOTED)].flatMap(([, name]) => {
         const said = asRead(name);
-        if (stands(said, all) || stands(said.replace(/[.,;:!?]+$/, ''), all)) return [];
+        if ([said, said.replace(/[.,;:!?]+$/, '')].some((one) => standsIn(field, one))) return [];
         const near = nearest(said, texts);
-        return [`form.${field} has “${name}” between quotes, and no text of the project says that letter for letter${near.length > 0 ? `. Near it: ${near.join(', ')}` : ''}. Take one that is there, or say it in your own words without quotes`];
+        return [`form.${at} has “${name}” between quotes, and no text of the project says that letter for letter${near.length > 0 ? `. Near it: ${near.join(', ')}` : ''}. Take one that is there, or say it in your own words without quotes`];
       }),
     );
 }

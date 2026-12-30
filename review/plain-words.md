@@ -25,7 +25,8 @@ below, after these instructions. Answer at once, with the form.
    Is it behind a setting that is off at first? Then the steps begin with that setting.
 3. **Names stand between “ and ”.** When a page, tab, menu or button has a name in `names` or in the change, write it letter for letter,
    with its emoji: tap “Save”. An icon without words is called by what a screen reader says for it. A program looks up everything between
-   quotes in the texts of the project and refuses what is not there. So put nothing else between quotes: no examples, no numbers that
+   quotes in the texts of the project and refuses what is not there. A name that this change takes away may stand there too, but not in
+   `steps`. So put nothing else between quotes: no examples, no numbers that
    change, no words of your own.
 4. Find out when people get it. `project` says how a merged change goes out. Say only that, such as "with the next update after this is
    merged". When it says nothing about it, write that it comes after the merge. When `request` says that it is merged already, use words

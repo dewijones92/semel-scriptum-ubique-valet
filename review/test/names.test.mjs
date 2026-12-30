@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cutChange, namesNear, namesOf, wrongNames } from '../names.mjs';
+import { cutChange, goneIn, namesNear, namesOf, wrongNames } from '../names.mjs';
 
 const FILES = {
   'app/res/values/strings.xml': `<resources>
@@ -50,6 +50,12 @@ describe('names between quotes', () => {
     expect(wrong('Open “📚 Library”.', 'Tap “Save and close”.')).toEqual([expect.stringMatching(/^form\.steps\[1\] has “Save and close” between quotes[\s\S]*Near it: “Save & close…”, “Save”/)]);
     for (const name of ['save', 'Sav', 'Only in a test', 'Quite another']) expect(wrong(`Tap “${name}”.`), name).toHaveLength(1);
     expect(wrongNames({ title: 'The “Magic” page' }, names)).toEqual([expect.stringContaining('form.title has “Magic”')]);
+  });
+
+  it('may be one that the change takes away, but not on the way there', () => {
+    const gone = goneIn('--- a/strings.xml\n+++ b/strings.xml\n-    <string name="old">🗣️ Old &amp; gone</string>\n+    <string name="new">New</string>\n');
+    expect(wrongNames({ before: 'There was “🗣️ Old & gone”.', tryThis: 'Look: no “Old & gone”.' }, { ...names, gone })).toEqual([]);
+    expect(wrongNames({ before: 'There was “New”.', steps: ['Tap “Old & gone”.'] }, { ...names, gone })).toHaveLength(2);
   });
 
   it('leave alone what is in no quotes, and what is not a text', () => {

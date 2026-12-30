@@ -73,7 +73,7 @@ Changes come faster than a person can follow. So the last thing every pull reque
   tools and gets everything at once: the description, the judged claims, the change, and the texts on the pages and buttons near it. What is
   longer than `words.maxCharacters` is cut, and it is told so.
 - **Names of buttons and pages are looked up.** What stands between “ and ” must be in the project's own texts at that commit, letter for
-  letter. If it is not, the reviewer is told which texts come near and gets its one more try.
+  letter, or in what the change takes away. If it is not, the reviewer is told which texts come near and gets its one more try.
 - **Help it to know the way.** A project can have a file `.github/plain-words.md` on its default branch, of at most a page: which main pages
   there are, how to get to the settings, and when a merged change reaches people. Without it, the ending says that it comes after the merge.
 - It is not a review. It settles no finding and hides none, and nothing in it is read as an answer.
