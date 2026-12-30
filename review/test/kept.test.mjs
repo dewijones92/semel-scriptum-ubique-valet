@@ -12,7 +12,7 @@ const restoreEnvironment = rememberEnvironment();
 const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
 
 const FAKE_GIT = `#!/bin/sh
-for name in fetch clone; do
+for name in fetch clone fsck; do
   case " $* " in
     *" $name "*)
       echo x >> "$COUNTS/$name"
@@ -123,8 +123,10 @@ describe('the one kept copy of a repository', () => {
     expect(treeOf(commit('second'))).toEqual(['base', 'first', 'second']);
     expect(said()).toContain(`git failed for ${REPO}, so it is tried once more: the line dropped`);
     next('fetch-fails', 9);
+    expect(linesIn('fsck')).toBe(0);
     expect(() => copyOf(pr(git('rev-parse', 'HEAD')))).toThrow('the line dropped');
-    expect(clones()).toBe(1);
+    expect(said().split('\n').slice(-2)).toEqual([expect.stringContaining('so it is tried once more: the line dropped'), expect.stringContaining('so it looks whether the kept copy is damaged')]);
+    expect([linesIn('fsck'), clones()]).toEqual([1, 1]);
   });
 
   it('gets back all that is lost from it, by a fetch or anew', () => {
@@ -192,6 +194,27 @@ describe('the one kept copy of a repository', () => {
     expect(clones()).toBe(1);
   }, 30_000);
 
+  it('is not tidied while another one is at work, and nobody waits for that', async () => {
+    treeOf(commit('first'));
+    const holds = spawn('flock', [`${placeOf(REPO)}.lock`, 'sleep', '20']);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const began = Date.now();
+    tidy(REPO);
+    expect(Date.now() - began).toBeLessThan(10_000);
+    expect(said()).toContain('so it is tidied another time');
+    holds.kill();
+  }, 30_000);
+
+  it('clears what was left behind when it is tidied, too', () => {
+    treeOf(commit('first'));
+    const left = join(placeOf(REPO), '..', 'new-old');
+    mkdirSync(left);
+    const yesterday = Date.now() / 1000 - 86_400;
+    utimesSync(left, yesterday, yesterday);
+    tidy(REPO);
+    expect(existsSync(left)).toBe(false);
+  });
+
   it('is not begun without flock', () => {
     const sha = commit('first');
     process.env.PATH = folder;
@@ -200,11 +223,10 @@ describe('the one kept copy of a repository', () => {
   });
 
   it('is not disturbed by the git settings of whoever calls it', () => {
+    const sha = commit('first');
     process.env.GIT_DIR = join(folder, 'elsewhere');
     process.env.GIT_WORK_TREE = folder;
-    const code = out();
-    const sha = execFileSync(realGit, ['-C', repo, 'rev-parse', 'main'], { encoding: 'utf8', env: { PATH: process.env.PATH } }).trim();
-    expect(() => withCopy(REPO, pr(sha), ({ putTree }) => putTree(code))).toThrow('nothing that main does not have');
+    expect(treeOf(sha)).toEqual(['base', 'first']);
     expect(existsSync(process.env.GIT_DIR)).toBe(false);
   });
 
@@ -271,6 +293,34 @@ describe('a git that is too slow', () => {
     expect(() => copyOf(pr(sha))).toThrow('was not done after 1.5s and was stopped');
     expect(linesIn('fetch-slow')).toBe(7);
     expect(clones()).toBe(1);
+  }, 60_000);
+
+  it('is not called damaged when it takes too long to look', () => {
+    treeOf(commit('first'));
+    process.env.GIT_LIMIT_MS = '3000';
+    next('fetch-fails', 9);
+    next('fsck-slow', 9);
+    const sha = commit('second');
+    expect(() => copyOf(pr(sha))).toThrow('the line dropped');
+    expect(said()).toContain('that is not known, because git was not done after 3s');
+    expect([linesIn('fsck'), clones()]).toEqual([1, 1]);
+  }, 60_000);
+
+  it('ends when somebody presses Ctrl-C, and so does all that it started', async () => {
+    treeOf(commit('first'));
+    next('fetch-slow', 9);
+    const script = `const { withCopy } = await import(${JSON.stringify(KEPT)}); process.on('SIGINT', () => undefined); withCopy(${JSON.stringify(REPO)}, ${JSON.stringify(pr(commit('second')))}, () => undefined);`;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+    let told = '';
+    child.stderr.on('data', (chunk) => (told += chunk));
+    const ended = new Promise((resolve) => child.on('close', resolve));
+    await vi.waitFor(() => expect(linesIn('fetch')).toBeGreaterThan(1), { timeout: 20_000, interval: 100 });
+    process.kill(-child.pid, 'SIGINT');
+    const status = await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 20_000, 'it goes on'))]);
+    expect({ status, told }).toMatchObject({ status: 1 });
+    expect(told).toContain('flock was stopped');
+    expect(linesIn('fetch')).toBe(2);
+    expect(execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8' })).not.toMatch(/^sleep 77$/m);
   }, 60_000);
 
   it('may be the one that makes the copy, and nothing of the first try goes on', () => {

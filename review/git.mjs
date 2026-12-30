@@ -5,6 +5,23 @@ const LIMIT_MS = 10 * 60_000;
 
 const TIMED_OUT = [124, 137];
 
+const STOPPED = 130;
+
+const STOPS_ON_A_SIGNAL = `
+timeout --kill-after=10 "$@" &
+child=$!
+stopped=
+trap 'stopped=yes; kill -s TERM -- "-$child" 2>/dev/null' HUP INT TERM
+wait "$child"
+status=$?
+if [ "$stopped" ]; then
+  sleep 1
+  kill -s KILL -- "-$child" 2>/dev/null
+  exit ${String(STOPPED)}
+fi
+exit "$status"
+`;
+
 const limitInSeconds = () => Number(process.env['GIT_LIMIT_MS'] ?? LIMIT_MS) / 1000;
 
 class Late extends Error {}
@@ -13,9 +30,10 @@ export function sh(command, args, cwd) {
   const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...env } = process.env;
   const seconds = String(limitInSeconds());
   try {
-    return execFileSync('timeout', ['--kill-after=10', seconds, command, ...args], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, GIT_TERMINAL_PROMPT: '0' } }).trim();
+    return execFileSync('sh', ['-c', STOPS_ON_A_SIGNAL, 'sh', seconds, command, ...args], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, GIT_TERMINAL_PROMPT: '0' } }).trim();
   } catch (error) {
     if (TIMED_OUT.includes(error.status) || error.signal === 'SIGKILL') throw new Late(`${command} was not done after ${seconds}s and was stopped`);
+    if (error.status === STOPPED) throw new Error(`${command} was stopped`);
     throw error;
   }
 }

@@ -50,12 +50,13 @@ function needsFlock() {
   }
 }
 
-function isSound(git) {
+function isDamaged(kept) {
   try {
-    git('fsck', '--no-dangling', '--no-progress');
-    return true;
+    sh('git', ['--git-dir', kept, 'fsck', '--no-dangling', '--no-progress']);
+    return false;
   } catch (error) {
-    if (wasLate(error)) throw error;
+    if (!wasLate(error)) return failedInGit(error);
+    log(`that is not known, because ${error.message}`);
     return false;
   }
 }
@@ -111,11 +112,16 @@ export function withCopy(repo, pr, use) {
     return use(openCopy(repo, pr, kept));
   } catch (error) {
     if (!found || !failedInGit(error)) throw error;
-    if (isSound(gitOf(kept))) log(`git failed for ${repo}, so it is tried once more: ${reasonOf(error)}`);
-    else {
-      log(`the kept copy of ${repo} is damaged, so it is made anew: ${reasonOf(error)}`);
-      makeIt();
+    log(`git failed for ${repo}, so it is tried once more: ${reasonOf(error)}`);
+    try {
+      return use(openCopy(repo, pr, kept));
+    } catch (again) {
+      if (!failedInGit(again)) throw again;
+      log('it failed again, so it looks whether the kept copy is damaged, which can take a while');
+      if (!isDamaged(kept)) throw again;
     }
+    log(`the kept copy of ${repo} is damaged, so it is made anew`);
+    makeIt();
     return use(openCopy(repo, pr, kept));
   }
 }
@@ -124,9 +130,12 @@ export function tidy(repo) {
   const kept = placeOf(repo);
   if (!existsSync(kept)) return;
   try {
-    aloneIn(kept, ['-c', 'gc.autoDetach=false'])('gc', '--auto', '--quiet');
+    clearWhatWasLeft(dirname(kept));
+    log(`tidies the kept copy of ${repo}, if it needs it`);
+    sh('flock', ['--no-fork', '--nonblock', '--conflict-exit-code', TAKEN, `${kept}.lock`, 'git', '--git-dir', kept, '-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet']);
   } catch (error) {
-    log(`the kept copy of ${repo} could not be tidied, which does no harm: ${reasonOf(error)}`);
+    if (String(error.status) === TAKEN) log('another review is at work in it, so it is tidied another time');
+    else log(`the kept copy of ${repo} could not be tidied, which does no harm: ${reasonOf(error)}`);
   }
 }
 
