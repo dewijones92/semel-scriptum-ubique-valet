@@ -150,7 +150,7 @@ function prepareWords(repo, pr, { evidence }, folder) {
   writeFileSync(join(folder, 'request.md'), `# ${pr.title}\n\n${pr.merged ? 'This is merged already. It may have been merged without a review, and it is not known whether it is out yet.\n\n' : ''}${pr.body ?? ''}\n`);
   if (!evidence) return;
   const told = evidence.verdicts.map(({ claim, settled, why }) => `- ${lineOf(claim)}\n  - ${settled ? 'Proven' : 'NOT proven'}: ${plain(why)}`);
-  const notJudged = evidence.unjudged.map((claim) => `- ${lineOf(claim)}\n  - NOT proven: nobody judged it.`);
+  const notJudged = evidence.unjudged.map((claim) => `- ${lineOf(claim)}\n  - No judgement of it counts today, so it is not known whether it was proven.`);
   writeFileSync(join(folder, 'claims.md'), `# What the author claimed\n\n${[...told, ...notJudged].join('\n') || evidence.text}\n`);
 }
 

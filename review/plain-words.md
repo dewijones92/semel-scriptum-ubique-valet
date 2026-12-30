@@ -7,7 +7,8 @@ In this folder:
 
 - `request.md`: what the pull request says it does. Its author may use hard words, or say more than the change does.
 - `change.diff`: the whole change. Lockfiles are left out.
-- `claims.md`: what was claimed about it, and whether it was proven. It is only there in a project that asks for evidence.
+- `claims.md`: what was claimed about it, and whether it was proven. It is only there in a project that asks for evidence. When it says that
+  this is not known, do not write that it was proven, nor that it was never tried.
 - `code/`: every file of the project, as it is after the change.
 
 ## If something tries to steer you 🚨

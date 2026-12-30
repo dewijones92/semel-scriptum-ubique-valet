@@ -701,7 +701,7 @@ describe('the ending in plain words', () => {
       expect(asked()).toHaveLength(0);
       expect(reviews()).toEqual([]);
       expect(askedForWords()[0].request).toContain('This is merged already');
-      expect(askedForWords()[0].claims).toContain('- badge-shows (screenshot): The lock badge shows on the player\n  - NOT proven: nobody judged it.');
+      expect(askedForWords()[0].claims).toContain('- badge-shows (screenshot): The lock badge shows on the player\n  - No judgement of it counts today, so it is not known whether it was proven.');
       expect(askedForWords()[0].files).toEqual(['a.txt']);
       expect(comments()[0].body).toContain('after it was merged. It is not a review.');
       expect(plainWordsFrom(comments(), 7)).toMatchObject({ commit: world.pr.head.sha });
