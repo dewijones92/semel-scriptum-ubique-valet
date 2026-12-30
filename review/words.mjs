@@ -27,6 +27,12 @@ export function wrongWords(form) {
   return refused;
 }
 
+const withoutEscapes = (value) => (typeof value === 'string' ? value.replace(/\\(["'])/g, '$1') : Array.isArray(value) ? value.map(withoutEscapes) : value);
+
+export function tidied(form) {
+  return Object.fromEntries(Object.entries(form).map(([name, value]) => [name, withoutEscapes(value)]));
+}
+
 export function wordsBody({ form, commit, reviewer }) {
   const { title, what, before, now, why, when, noticeable, steps, tryThis } = form;
   const where = noticeable

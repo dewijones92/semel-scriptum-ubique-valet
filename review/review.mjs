@@ -16,7 +16,7 @@ import { newestTool } from './newest.mjs';
 import { ciNow, findProof } from './proof.mjs';
 import { askReviewer, familyFrom, stopReviewers } from './reviewers.mjs';
 import { addedLines, bothLooks, withNote, wrongTwice } from './twice.mjs';
-import { wordsBody, wrongWords } from './words.mjs';
+import { tidied, wordsBody, wrongWords } from './words.mjs';
 
 const TRIES = 2;
 const MAX_BODY = 60_000;
@@ -255,7 +255,7 @@ function plainWords({ repo, pr, before, by, folder }) {
     schema: wordsSchema,
     prepare: () => prepareWords(repo, pr, before, folder),
     wrongIn: wrongWords,
-    recordOf: (form) => newWords(pr, by, form, before.evidence?.text),
+    recordOf: (form) => newWords(pr, by, tidied(form), before.evidence?.text),
     bodyOf: (record) => bodyWith(wordsBody(record), encode(record, 'words')),
     postedIn: (result) => result.words.at(-1)?.at,
     showRefused: true,

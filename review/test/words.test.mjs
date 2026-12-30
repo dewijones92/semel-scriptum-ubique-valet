@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WORDS_HEADING, encode, newWords, problems, wordsSchema } from '../../lib/form.mjs';
 import { answersFrom } from '../../lib/judge.mjs';
-import { wordsBody, wrongWords } from '../words.mjs';
+import { tidied, wordsBody, wrongWords } from '../words.mjs';
 
 const HEAD = 'a'.repeat(40);
 const pr = { number: 7, head: { sha: HEAD }, base: { ref: 'main' } };
@@ -41,6 +41,10 @@ describe('the text in plain words', () => {
     expect(answersFrom([{ author_association: 'OWNER', updated_at: '2026-12-23T10:00:00Z', body }])).toEqual([]);
     expect(answersFrom([{ author_association: 'OWNER', updated_at: '2026-12-23T10:00:00Z', body: body.replace(WORDS_HEADING, '') }])).toEqual([]);
     expect(body).not.toMatch(/<b>|@someone/);
+  });
+
+  it('loses the backslashes that a model puts before quotes', () => {
+    expect(tidied(form({ tryThis: String.raw`Tap \"Lock\" and \'Open\'.`, steps: [String.raw`Tap \"Lock\".`] }))).toEqual(form({ tryThis: `Tap "Lock" and 'Open'.`, steps: ['Tap "Lock".'] }));
   });
 
   it('is read back only as a form of its own kind', () => {
