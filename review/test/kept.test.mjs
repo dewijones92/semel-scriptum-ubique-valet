@@ -82,7 +82,9 @@ describe('the one kept copy of a repository', () => {
     const later = commit('later');
     git('switch', '--quiet', 'work');
     git('merge', '--quiet', '-m', 'merge', 'main');
-    const next = keptCopy(REPO, pr(git('rev-parse', 'HEAD')));
+    const merged = git('rev-parse', 'HEAD');
+    git('switch', '--quiet', 'main');
+    const next = keptCopy(REPO, pr(merged));
     expect([start, next.start]).toEqual([git('rev-parse', 'main~1'), later]);
     expect(next.git('rev-parse', next.newest)).toBe(later);
     expect(clones()).toBe(1);
