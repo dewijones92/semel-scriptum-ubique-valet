@@ -169,6 +169,25 @@ describe('the weekly note', () => {
     expect(lines.filter((line) => line.startsWith('**house'))).toHaveLength(8);
   });
 
+  it('says how many projects had no room, and never shows a name with nothing under it', async () => {
+    world.repos = {};
+    for (let index = 0; index < 14; index++) {
+      world.repos[`dewijones92/house${String(index)}`] = USES;
+      merged(`house${String(index)}`, 'feat: x', {});
+    }
+    const best = Array.from({ length: 3 }, () => ({ project: 'house1', what: 'You can lock the lamp.', tryThis: 'Tap the lamp.' }));
+    const shown = async (over) => {
+      answer(over);
+      const lines = (await week()).split('\n').filter((line) => line !== '');
+      expect(lines.length).toBeLessThanOrEqual(policy.week.maxLines);
+      const names = lines.flatMap((line, index) => (line.startsWith('**house') ? [index] : []));
+      for (const index of names) expect(lines[index + 1]).toMatch(/^- /);
+      return { names: names.length, more: lines.find((line) => line.startsWith('➕')) };
+    };
+    expect(await shown({ best })).toEqual({ names: 8, more: '➕ And something new in 5 more projects, for which there is no room here.' });
+    expect(await shown(null)).toEqual({ names: 10, more: '➕ And something new in 4 more projects, for which there is no room here.' });
+  });
+
   it('shows the titles when no text could be written', async () => {
     merged('lamp', 'feat: lock', {});
     answer(null);

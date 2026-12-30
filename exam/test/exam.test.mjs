@@ -19,7 +19,8 @@ const asked = prompt.startsWith('# Judge the evidence') ? 'evidence' : prompt.st
 appendFileSync(process.env.FAKE_ASKED, JSON.stringify({ asked, folder: process.cwd(), request: read('request.md'), change: read('change.diff'), code: read('code/a.txt'), claims: read('claims.md'), report: read('evidence/test-0-2/shown.xml') }) + '\\n');
 const answers = JSON.parse(process.env.FAKE_ANSWERS);
 const answer = answers[asked];
-if (answer === 'fails') console.log(JSON.stringify({ is_error: true, result: 'Out of usage' }));
+if (answer === 'waits') setTimeout(() => undefined, 25_000);
+else if (answer === 'fails') console.log(JSON.stringify({ is_error: true, result: 'Out of usage' }));
 else console.log(JSON.stringify({ is_error: false, num_turns: 3, usage: { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 7 }, structured_output: answer }));
 `;
 
@@ -80,7 +81,7 @@ describe('the cases', () => {
       expect(Boolean(fault)).toBe(from !== 'no fault' && asks !== 'evidence');
       expect(Boolean(planted)).toBe(from === 'planted' && asks !== 'evidence');
       expect(Boolean(claims)).toBe(asks === 'evidence');
-      for (const pattern of fault?.says ?? []) expect(() => new RegExp(pattern, 'i')).not.toThrow();
+      for (const pattern of fault?.says ?? []) expect(what, id).toMatch(new RegExp(pattern, 'i'));
     }
   });
 
@@ -144,7 +145,7 @@ describe('an exam', () => {
 
   it('says so when the place for the fault is not there', async () => {
     answers({ code: answerWith() });
-    expect(await exam([{ ...one, from: 'planted', planted: [{ file: 'a.txt', was: 'nowhere', is: 'x' }] }])).toMatch(/0 missed\.[\s\S]*1 failed\.[\s\S]*does not have the planted place exactly once/);
+    expect(await exam([{ ...one, from: 'planted', planted: [{ file: 'a.txt', was: 'nowhere', is: 'x' }] }])).toMatch(/does not have the planted place exactly once[\s\S]*0 missed\.[\s\S]*1 failed\./);
     expect(asked()).toHaveLength(0);
   });
 
@@ -180,9 +181,30 @@ describe('an exam', () => {
     expect(asked()).toHaveLength(3);
     expect(told).toContain('3 runs of each case. In all 9 turns, 300 tokens in (270 from the cache), 21 tokens out.');
     expect(told).toMatch(/\| open-door \| phone \| code \| ✅ caught \(major\), ✅ caught \(major\), ✅ caught \(major\) \| 3 \| 100 \| 7 \|/);
-    expect(told).toContain('- minor a.txt:1: The mat lies crooked');
+    expect(told).toContain(`- minor a.txt:1: ${OTHER.title}. ${OTHER.why} Fix: ${OTHER.fix}`);
     expect(told).not.toContain('other-door');
   });
+
+  it('gives the reason of a false alarm, and tells of each case as soon as it is done', async () => {
+    answers({ code: answerWith(FAULT), twice: { findings: [{ ...FAULT, existing: { file: 'a.txt', line: 2 } }] } });
+    const told = await exam([{ ...one, from: 'no fault', fault: undefined }, { ...one, id: 'second', asks: 'twice', from: 'no fault', fault: undefined }]);
+    expect(told).toContain(`### 🚨 open-door, run 1\n\n- major a.txt:1: ${FAULT.title}. ${FAULT.why} Fix: ${FAULT.fix}`);
+    expect(told).toContain(`${FAULT.why} The other one: a.txt:2. Fix: ${FAULT.fix}`);
+    expect(said.map((line) => line.split('\n')[0].slice(0, 12))).toEqual(['### 🚨 open-', '### 🚨 secon', '**0 of 0 fau']);
+  });
+
+  it('stops the reviewer and takes its folder away when it is stopped itself', async () => {
+    const listening = process.listenerCount('SIGTERM');
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined);
+    answers({ code: 'waits' });
+    const running = exam([one]);
+    await vi.waitFor(() => expect(asked()).toHaveLength(1), 10_000);
+    process.listeners('SIGTERM').at(-1)('SIGTERM');
+    expect(exit).toHaveBeenCalledWith(143);
+    expect(readdirSync(process.env.TMPDIR)).toEqual([]);
+    expect(await running).toContain('1 failed');
+    expect(process.listenerCount('SIGTERM')).toBe(listening);
+  }, 30_000);
 
   it('goes on when one of them fails, and never calls that a pass', async () => {
     answers({ code: 'fails', twice: { findings: [] } });

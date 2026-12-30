@@ -9,7 +9,7 @@ import { gitIn } from '../review/git.mjs';
 import { changeIn, withCopy } from '../review/kept.mjs';
 import { log } from '../review/log.mjs';
 import { codeReview, evidenceReview, fillIn, twiceLook } from '../review/review.mjs';
-import { familyFrom } from '../review/reviewers.mjs';
+import { familyFrom, whenStopped } from '../review/reviewers.mjs';
 
 const CASES = JSON.parse(readFileSync(new URL('cases.json', import.meta.url), 'utf8'));
 const USAGE = 'usage: node exam/main.mjs [case ...] [--runs 1-5] [--at-once 1-2] [--with claude|gemini]';
@@ -85,8 +85,11 @@ export function graded(one, form) {
   return { seen: best.there && best.told ? 'caught' : 'near', by: best.finding, others: findings.filter((finding) => finding !== best.finding) };
 }
 
-async function sit(one, family) {
+const remove = (folder) => rmSync(folder, { recursive: true, force: true });
+
+async function sit(one, family, folders) {
   const folder = mkdtempSync(join(realpathSync(tmpdir()), 'review-pr-'));
+  folders.add(folder);
   const cost = { turns: 0, read: 0, again: 0, out: 0, ms: 0 };
   const heard = (used) => Object.keys(cost).forEach((key) => (cost[key] += used[key]));
   try {
@@ -98,11 +101,24 @@ async function sit(one, family) {
   } catch (error) {
     return { seen: 'failed', by: null, others: [], cost, why: error.message.split('\n')[0] };
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    remove(folder);
+    folders.delete(folder);
   }
 }
 
-const toldOf = ({ severity, file, line, title, why }) => `${severity}${file ? ` ${file}:${String(line)}` : ''}: ${plain(title)}${file ? '' : `. ${plain(why)}`}`;
+const placeOf = ({ file, line }) => `${file}:${String(line)}`;
+const toldOf = ({ severity, title, why, fix, ...finding }) =>
+  [`${severity}${finding.file ? ` ${placeOf(finding)}` : ''}: ${plain(title)}.`, plain(why), ...(finding.existing ? [`The other one: ${placeOf(finding.existing)}.`] : []), ...(fix ? [`Fix: ${plain(fix)}`] : [])].join(' ');
+
+function detailsOf({ id, run, seen, by, others, why }) {
+  const lines = [
+    ...(why ? [`- ${why}`] : []),
+    ...(by ? [`- **${seen === 'caught' ? 'The fault' : 'Look at this one yourself'}:** ${toldOf(by)}`] : []),
+    ...others.map((one) => `- ${toldOf(one)}`),
+  ];
+  return `### ${MARKS[seen]} ${id}, run ${String(run)}\n\n${lines.join('\n') || '- Nothing was found.'}\n`;
+}
+
 const count = (results, ...seen) => results.filter((result) => seen.includes(result.seen)).length;
 const number = (value) => Math.round(value).toLocaleString('en-GB');
 
@@ -115,17 +131,10 @@ function reportOn(cases, results, runs) {
   const faults = results.filter(({ id }) => cases.find((one) => one.id === id).from !== 'no fault');
   const clean = results.filter((result) => !faults.includes(result));
   const all = (key) => number(results.reduce((sum, { cost }) => sum + cost[key], 0));
-  const details = results.flatMap(({ id, run, seen, by, others, why }) => [
-    `### ${MARKS[seen]} ${id}, run ${String(run)}`,
-    [...(why ? [`- ${why}`] : []), ...(by ? [`- **${seen === 'caught' ? 'The fault' : 'Look at this one yourself'}:** ${toldOf(by)}. ${plain(by.why)}`] : []), ...others.map((one) => `- ${toldOf(one)}`)].join('\n') || '- Nothing was found.',
-  ]);
   return [
     `**${String(count(faults, 'caught'))} of ${String(faults.length)} faults caught, ${String(count(faults, 'near'))} near, ${String(count(faults, 'missed'))} missed. ${String(count(clean, 'alarm') + count(faults, 'alarm'))} false alarms, ${String(count(clean, 'quiet'))} of ${String(clean.length)} sound changes passed. ${String(count(results, 'failed'))} failed.**`,
     `${String(runs)} run${runs === 1 ? '' : 's'} of each case. In all ${all('turns')} turns, ${all('read')} tokens in (${all('again')} from the cache), ${all('out')} tokens out.`,
     ['| Case | From | Asks | Seen | Turns | Tokens in | Tokens out | Seconds |', '|---|---|---|---|---|---|---|---|', ...rows].join('\n'),
-    '<details><summary>All that was said</summary>',
-    ...details,
-    '</details>',
   ].join('\n\n');
 }
 
@@ -151,15 +160,17 @@ export async function runExam(args, { all = CASES } = {}) {
   const waiting = Array.from({ length: runs }, (_, index) => cases.map((one) => ({ one, run: index + 1 }))).flat();
   const planned = [...waiting];
   const results = new Map();
+  const folders = new Set();
+  const listenNoMore = whenStopped(() => folders.forEach(remove));
   const work = async () => {
     for (let next = waiting.shift(); next; next = waiting.shift()) {
       log(`${next.one.id}, run ${String(next.run)}`);
-      const result = await sit(next.one, family);
-      log(`${next.one.id}, run ${String(next.run)}: ${result.seen}`);
-      results.set(next, { id: next.one.id, run: next.run, ...result });
+      const result = { id: next.one.id, run: next.run, ...(await sit(next.one, family, folders)) };
+      results.set(next, result);
+      console.log(detailsOf(result));
     }
   };
-  await Promise.all(Array.from({ length: atOnce }, work));
+  await Promise.all(Array.from({ length: atOnce }, work)).finally(listenNoMore);
   const inOrder = planned.map((one) => results.get(one));
   console.log(reportOn(cases, inOrder, runs));
   return inOrder;

@@ -11,6 +11,7 @@ import { run } from '../review.mjs';
 vi.hoisted(() => {
   process.env.GH_RETRY_MS = '0';
 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const REPO = 'owner/repo';
 const TOOL = 'd'.repeat(40);
@@ -996,9 +997,15 @@ describe('review-pr --wait', () => {
     it('lets it go on after a look that was posted too late to count', async () => {
       serious();
       save({ toolMovedAt: new Date(Date.now() + 30 * 60_000).toISOString() });
-      const answers = [{ commit: TOOL }];
-      expect(await reviewPrWith({ newest: () => answers.shift() ?? newer() }, '--wait')).toContain(`newer: 7 --repo ${REPO} --with claude --wait by ${NEWER}`);
+      const late = () => {
+        const answers = [{ commit: TOOL }];
+        return { newest: () => answers.shift() ?? newer() };
+      };
+      expect(await reviewPrWith(late(), '--wait')).toContain(`newer: 7 --repo ${REPO} --with claude --wait by ${NEWER}`);
       expect(asked()).toHaveLength(2);
+      save({ reviews: [] });
+      expect(await reviewPrWith(late())).toBe(`newer: 7 --repo ${REPO} --with claude by ${NEWER} for ${world.pr.head.sha}, until null`);
+      expect(asked()).toHaveLength(4);
     }, 30_000);
   });
 

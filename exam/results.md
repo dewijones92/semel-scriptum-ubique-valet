@@ -21,6 +21,6 @@ the cache), 75,085 tokens out, 1,004 seconds.
 | a-test-that-shows-less | planted | evidence | ✅ caught | 16 | 158,199 | 2,114 | 36 |
 
 - The program said "caught" for `captions-come-late` too. It had found another fault in the same file, told with the same words, but not the one of the case. The words of
-  that case are narrower since then, and the table says what a person read.
+  that case are narrower since then, and those of two others too. The table says what a person read.
 - `player-stops-waiting` is a commit from the middle of its pull request that does not compile by itself. The reviewer said so, and was right.
 - A look at a case is smaller than one at a real pull request, because a case is one commit.

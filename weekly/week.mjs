@@ -8,8 +8,8 @@ import { plain, plainWordsFrom } from '../lib/judge.mjs';
 import { log } from '../review/log.mjs';
 import { atMost, part } from '../review/material.mjs';
 import { asRead, wrongNames } from '../review/names.mjs';
-import { promptFrom } from '../review/review.mjs';
-import { askReviewer, familyFrom } from '../review/reviewers.mjs';
+import { promptFrom, withMaterial } from '../review/review.mjs';
+import { askReviewer, familyFrom, whenStopped } from '../review/reviewers.mjs';
 import { refusedIn, tidied } from '../review/words.mjs';
 import { sharedRepositories } from '../settings/check.mjs';
 
@@ -87,16 +87,19 @@ function checked(form, projects, material) {
 }
 
 const day = (date) => date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
-const roomFor = (best, shown) => maxLines - 3 - (best > 0 ? best + 1 : 0) - shown;
+const roomFor = (best) => maxLines - 3 - (best > 0 ? best + 1 : 0);
 const several = (count, one, many = `${one}s`) => `${String(count)} ${count === 1 ? one : many}`;
 
 function pageOf({ best, lines, small }, projects, since, until) {
   const all = projects.flatMap(({ things }) => things);
   const [unseen, unknown] = ['small', 'unknown'].map((kind) => all.filter((one) => one.kind === kind).length);
   const shown = projects.filter(({ name, seen }) => lines.get(name)?.length > 0 || (seen.length > 0 && best.every(({ project }) => project !== name)));
-  let room = roomFor(best.length, shown.length);
-  const parts = shown.map(({ name, seen }, index) => {
-    const share = Math.max(1, Math.ceil(room / (shown.length - index)));
+  const free = roomFor(best.length);
+  const fit = shown.length * 2 <= free ? shown.length : Math.floor((free - 1) / 2);
+  const unshown = shown.length - fit;
+  let room = free - fit - (unshown > 0 ? 1 : 0);
+  const parts = shown.slice(0, fit).map(({ name, seen }, index) => {
+    const share = Math.ceil(room / (fit - index));
     const told = lines.get(name).length > 0 ? lines.get(name) : seen.map(({ title }) => title);
     const here = told.slice(0, Math.min(share, room));
     room -= here.length;
@@ -106,6 +109,7 @@ function pageOf({ best, lines, small }, projects, since, until) {
     `# 🗓️ Your week, ${day(since)} to ${day(until)}: ${several(all.length, 'change')} in ${several(projects.length, 'project')}`,
     ...(best.length > 0 ? [['**⭐ Try these first**', ...best.map(({ project, what, tryThis }, index) => `${String(index + 1)}. ${plain(what)} 👉 ${plain(tryThis)} (${project})`)].join('\n')] : []),
     ...parts,
+    ...(unshown > 0 ? [`➕ And something new in ${several(unshown, 'more project')}, for which there is no room here.`] : []),
     ...(unknown > 0 ? [`❔ ${several(unknown, 'change')} without an ending in plain words, so little is known about ${unknown === 1 ? 'it' : 'them'} here.`] : []),
     ...(unseen > 0 ? [`🔧 ${several(unseen, 'small or invisible change')}. ${plain(small)}`.trim()] : []),
   ].join('\n\n');
@@ -113,9 +117,12 @@ function pageOf({ best, lines, small }, projects, since, until) {
 
 async function askOnce(projects, material, family) {
   const folder = mkdtempSync(join(realpathSync(tmpdir()), 'week-'));
+  const removeFolder = () => rmSync(folder, { recursive: true, force: true });
+  const listenNoMore = whenStopped(removeFolder);
   try {
-    const lines = roomFor(maxBest, projects.length);
-    const prompt = `${promptFrom('../weekly/week.md').replace('{{lines}}', String(Math.max(1, lines)))}\n\n${material}`;
+    const lines = roomFor(maxBest) - projects.length;
+    const asked = promptFrom('../weekly/week.md').replace('{{lines}}', String(Math.max(1, lines)));
+    const prompt = withMaterial(asked, `\n\n${material}`, family, folder);
     const form = tidied(await askReviewer(family, { prompt, schema: weekSchema, folder, timeout: LIMIT_MS, effort: wordsEffort(family), withoutTools: true }));
     const wrong = problems(form, weekSchema);
     if (wrong.length > 0) throw new Error(wrong.join('; '));
@@ -124,7 +131,8 @@ async function askOnce(projects, material, family) {
     log(`no text was written, so only the titles are shown: ${error.message}`);
     return { best: [], lines: new Map(projects.map(({ name }) => [name, []])), small: '' };
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    listenNoMore();
+    removeFolder();
   }
 }
 

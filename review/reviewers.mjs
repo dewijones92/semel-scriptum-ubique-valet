@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { policy } from '../lib/form.mjs';
 import { log } from './log.mjs';
 
+const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const NEVER = ['command(*)', 'write_file(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'];
 
 export function everythingBeside(folder) {
@@ -62,6 +63,18 @@ function stop({ pid }) {
 
 export function stopReviewers() {
   running.forEach(stop);
+}
+
+export function whenStopped(tidyUp) {
+  const onSignal = (signal) => {
+    stopReviewers();
+    tidyUp();
+    process.exit(SIGNALS[signal]);
+  };
+  for (const signal of Object.keys(SIGNALS)) process.once(signal, onSignal);
+  return () => {
+    for (const signal of Object.keys(SIGNALS)) process.off(signal, onSignal);
+  };
 }
 
 export function familyFrom(env) {

@@ -18,7 +18,7 @@ import { materialFor } from './material.mjs';
 import { wrongNames } from './names.mjs';
 import { newestTool } from './newest.mjs';
 import { ciNow, findProof } from './proof.mjs';
-import { TooLate, askReviewer, familyFrom, stopReviewers } from './reviewers.mjs';
+import { TooLate, askReviewer, familyFrom, stopReviewers, whenStopped } from './reviewers.mjs';
 import { addedLines, bothLooks, withNote, wrongTwice } from './twice.mjs';
 import { tidied, wordsBody, wrongWords } from './words.mjs';
 
@@ -26,7 +26,6 @@ const TRIES = 2;
 const MAX_BODY = 60_000;
 const MAX_FORM = 45_000;
 const REVIEW_TIMEOUT_MS = 8 * 60_000;
-const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const USAGE = 'usage: review-pr <number> [--repo owner/name] [--with claude|gemini] [--wait] [--again | --explain] [--dry-run [--local]] [--any-author]\n   or: review-pr --settings [--repo owner/name | --all]';
 const NOT_ON_MAIN = '0'.repeat(40);
 const OUTDATED = 'review-pr itself has a newer version now, so its last look does not count.';
@@ -255,7 +254,7 @@ function plainWords({ repo, pr, before, by }) {
   };
 }
 
-function withMaterial(prompt, material, family, folder) {
+export function withMaterial(prompt, material, family, folder) {
   if (!material) return prompt;
   if (family !== 'gemini') return `${prompt}${material}`;
   writeFileSync(join(folder, 'material.md'), material);
@@ -454,13 +453,10 @@ function openSession({ repo, number, sha, family, tool, dryRun }) {
   const settings = checkBeside(repo);
   let folder = null;
   const removeFolder = () => folder && rmSync(folder, { recursive: true, force: true });
-  const onSignal = (signal) => {
-    stopReviewers();
+  const listenNoMore = whenStopped(() => {
     settings.stop();
     removeFolder();
-    process.exit(SIGNALS[signal]);
-  };
-  for (const signal of Object.keys(SIGNALS)) process.once(signal, onSignal);
+  });
   const post = (job, { pr, endings }, body) => {
     if (job.kind !== 'words') return postOnce(`repos/${repo}/pulls/${String(number)}/reviews`, { commit_id: pr.head.sha, event: 'COMMENT', body });
     postOnce(`repos/${repo}/issues/${String(number)}/comments`, { body });
@@ -503,7 +499,7 @@ function openSession({ repo, number, sha, family, tool, dryRun }) {
     settings.stop();
     removeFolder();
     tidy(repo);
-    for (const signal of Object.keys(SIGNALS)) process.off(signal, onSignal);
+    listenNoMore();
   };
   return { repo, number, sha, tool, dryRun, settings, look, close };
 }
@@ -512,12 +508,16 @@ async function reviewCode({ repo, number, sha, tool, dryRun, look }, start, { ne
   const { rounds, firstReview } = start.result;
   if (!dryRun && (rounds.length === 0 || firstReview?.goesOn))
     log(`a first review looks again until a look finds nothing serious, at most ${String(policy.firstReview.maxLooks)} times. Each look is posted at once. If this is stopped halfway, run it again and it goes on`);
+  const handOver = (now) => {
+    const newer = newerCopy(tool, newest);
+    return newer && { now, stoppedBy: null, newer: { ...newer, head: sha, until } };
+  };
   let now = await look(start);
   let stoppedBy = null;
   while (now && !stoppedBy && now.result.firstReview?.goesOn) {
     log(`look ${String(now.result.firstReview.looks)} of the first review found something serious, so it looks again`);
-    const newer = newerCopy(tool, newest);
-    if (newer) return { now, stoppedBy, newer: { ...newer, head: sha, until } };
+    const handedOver = handOver(now);
+    if (handedOver) return handedOver;
     const { looks } = now.result.firstReview;
     try {
       now = await look(now);
@@ -527,7 +527,7 @@ async function reviewCode({ repo, number, sha, tool, dryRun, look }, start, { ne
       now = readAgain(repo, number, now);
     }
   }
-  return { now, stoppedBy };
+  return (stoppedBy === OUTDATED && handOver(now)) || { now, stoppedBy };
 }
 
 function lookAtCI({ repo, number }, sha) {

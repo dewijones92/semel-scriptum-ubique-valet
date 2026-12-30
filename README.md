@@ -427,7 +427,7 @@ node exam/main.mjs --with claude the-unlock-corner --runs 3
 
 It gives the reviewer the same folder and the same instructions as a first review, from **your own copy** of this repository, and prints what was
 ✅ caught, ❔ near (the right place or the right words but not both: look at it yourself), ❌ missed, and 🚨 a false alarm (something that would
-block a sound change), with the turns, tokens and seconds, and everything that was said. It posts nothing.
+block a sound change), with the turns, tokens and seconds. Everything that was said about a case is printed as soon as that case is done. It posts nothing.
 
 - 💸 **It never starts by itself**: not for a pull request, not in CI, and on no timer. Somebody runs it by hand. All ten cases once took 299 turns,
   4.3 million tokens in (77% of them from the cache), 75,000 out, and 17 minutes, one after the other
