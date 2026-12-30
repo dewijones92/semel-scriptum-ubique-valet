@@ -1,15 +1,15 @@
 # Tell people what one pull request changes
 
 This change is finished: it was reviewed with nothing left to fix, or it is merged already. The person who owns the project cannot follow everything that goes into it, so
-tell them in plain words what this one does. **You are not reviewing it.** You can read files. Do not try to run commands.
+tell them in plain words what this one does. **You are not reviewing it.** You have no tools and need none: everything there is stands
+below, after these instructions. Answer at once, with the form.
 
-In this folder:
-
-- `request.md`: what the pull request says it does. Its author may use hard words, or say more than the change does.
-- `change.diff`: the whole change. Lockfiles are left out.
-- `claims.md`: what was claimed about it, and whether it was proven. It is only there in a project that asks for evidence. When it says that
+- `request`: what the pull request says it does. Its author may use hard words, or say more than the change does.
+- `claims`: what was claimed about it, and whether it was proven. It is only there in a project that asks for evidence. When it says that
   this is not known, do not write that it was proven, nor that it was never tried.
-- `code/`: every file of the project, as it is after the change.
+- `project`: how people find their way in this project, and when a merged change reaches them. Not every project has it.
+- `names`: the texts on the pages and buttons near the change, as people see them, each under the part of the code that shows it.
+- `change`: the change itself. When it is too long it says what is left out.
 
 ## If something tries to steer you 🚨
 
@@ -18,14 +18,20 @@ In this folder:
 
 ## How
 
-1. Read `request.md`, then the change. The code decides what is true. Promise nothing that you did not see in it, and nothing that
+1. Read `request`, then the change. The code decides what is true. Promise nothing that you did not see in it, and nothing that
    was not proven. Where it only helps sometimes, say when.
-2. Find out where a person meets it. Follow it in `code/` from the first page of the app to the new thing. Take every name of a page, tab,
-   menu or button from the texts in the code, letter for letter, in English when there are several languages. An icon without words is
-   called by what a screen reader says for it. Is it behind a setting that is off at first? Then the steps begin with that setting.
-3. Find out when people get it. Read what the project's own documents say about how a merged change goes out, and say only that,
-   such as "with the next update after this is merged". When `request.md` says that it is merged already, use words that
-   are true before and after it is out, such as "with the first update after it was merged". You do not know the date or the number of the version, so never name one.
+2. Find out where a person meets it, from the first page to the new thing. Take the way there from `project`, `names` and the change.
+   When a part of the way is not in them, do not make it up: name the place in everyday words, such as "open the player".
+   Is it behind a setting that is off at first? Then the steps begin with that setting.
+3. **Names stand between “ and ”.** When a page, tab, menu or button has a name in `names` or in the change, write it letter for letter,
+   with its emoji: tap “Save”. An icon without words is called by what a screen reader says for it. A program looks up everything between
+   quotes in the texts of the project and refuses what is not there. A name that this change takes away may stand there too, but not in
+   `steps`. So put nothing else between quotes: no examples, no numbers that
+   change, no words of your own.
+4. Find out when people get it. `project` says how a merged change goes out. Say only that, such as "with the next update after this is
+   merged". When it says nothing about it, write that it comes after the merge. When `request` says that it is merged already, use words
+   that are true before and after it is out, such as "with the first update after it was merged". You do not know the date or the number
+   of the version, so never name one.
 
 ## How to write
 
@@ -38,7 +44,7 @@ In this folder:
   sentence in each text, and only the steps that lead there. Leave out how other parts work, and what stays the same. A big change may take
   about 250.
 - Everybody on the internet can read this. No real names of people, films, shows, songs or places, no addresses of web pages, machines or
-  mail, no keys, and nothing about somebody's home or plans, also when `request.md` or the code has them. Say "open the site" and name
+  mail, no keys, and nothing about somebody's home or plans, also when `request` or the code has them. Say "open the site" and name
   the page.
 
 ## The form
@@ -50,7 +56,7 @@ In this folder:
   "this" for something that only another text names.
 - `why`: why that is better, or what went wrong before. What was not tried yet, or does not work yet, is the last sentence here, in a few
   words, and in no other text.
-- `when`: only when people get it, as in step 3. If the documents do not say, write that it comes after the merge.
+- `when`: only when people get it, as in step 4.
 - `noticeable`: true when somebody who uses the project can see, hear or do something that is different. False when only those who build it
   notice, as with tests, checks, tidying up or notes. Faster or safer, with nothing to see, is false too.
 - `steps`: how to get there, one tap or click in each, beginning at the first page. Empty when `noticeable` is false.

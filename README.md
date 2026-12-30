@@ -20,7 +20,7 @@ repository that uses it follows on its next pull request.
 1. You push. The status says `❌ No review of abc1234 yet. Run: review-pr 12`.
 2. Run that. Claude's work is reviewed by Opus 5.6 and Gemini's by Neon, both at medium effort. One look takes a few minutes and
    stops itself after 8. The first review of a pull request takes several looks (see below), and the ending comes after the last
-   one, so run it in the background. It prints what blocks.
+   one, so run it in the background. It prints what blocks. A look that took too long is tried once more, and so is a slow `git`.
 3. Check each finding against the code. Fix it and push, or say why not (see below). A push needs a new review, which also
    says whether the earlier findings are now settled.
 4. Where evidence is switched on, run the same command once more when CI is done. It judges the claims (see below).
@@ -69,10 +69,17 @@ Changes come faster than a person can follow. So the last thing every pull reque
 **Without it there is no ✅.**
 
 - `review-pr` writes it by itself, as its last step, when nothing else is left to deal with. The reviewer of the policy writes it, with
-  [its own instructions](review/plain-words.md), from the change, the description and the judged claims. It takes a minute or two.
+  [its own instructions](review/plain-words.md) and gets everything at once: the description, the judged claims, the change, and the
+  texts on the pages and buttons near it. What does not fit in `words.maxCharacters` ([`policy.json`](policy.json)) is cut, and it is told so.
+  Claude has no tools for this, and spends less effort on it than on a review (`words.effort`).
+- **Names of buttons and pages are looked up.** What stands between “ and ” must be there letter for letter: in the project's texts at that
+  commit (Android's `res/values`, and web, Dart, Python and shell code), or in what the change adds or takes away. If it is not, the reviewer is told which texts come near and gets its one more try.
+- **Help it to know the way.** A project can have a file `.github/plain-words.md` on its default branch, of at most a page: which main pages
+  there are, how to get to the settings, and when a merged change reaches people. Without it, the ending says that it comes after the merge.
 - It is not a review. It settles no finding and hides none, and nothing in it is read as an answer.
-- It counts for one commit and one base branch. A push needs a new one, which goes into the same comment. Other words in the description do
-  not matter. If the comment is deleted, the next run posts a new one.
+- It counts for one commit and one base branch. A push needs a new one. It is posted as a new comment, so that it is always the last one, and only
+  then the older one is taken away. A comment that `review-pr` did not write is never touched. Other words in the description do not
+  matter. If the comment is deleted, the next run posts a new one.
 - **Not good enough?** `review-pr 12 --explain` writes it again.
 - **Merged before this rule?** The same command writes one for a merged pull request. It tells the change as it was merged, against its base
   branch of that moment. It sets no status, and it is no review.
@@ -200,7 +207,7 @@ GitHub starts no workflow when a thread is resolved. Any comment on the pull req
 
 ## The command
 
-It needs Node 20 or later, `git`, a signed-in `gh`, and a signed-in `claude` or `agy`:
+It needs Node 20 or later, `git`, `timeout` (coreutils), `flock` (util-linux 2.34 or later), a signed-in `gh`, and a signed-in `claude` or `agy`:
 
 ```sh
 git clone https://github.com/dewijones92/semel-scriptum-ubique-valet
@@ -210,6 +217,10 @@ node semel-scriptum-ubique-valet/review/main.mjs 12
 **That is the one way to run it, and any copy will do.** The copy only starts the newest version on `main`. If it is not exactly
 that one itself, it gets that version into `~/.cache/review-pr/` and runs it from there. It never changes the folder it was
 started from. When it cannot find out what the newest version is, it stops and reviews nothing.
+
+It keeps one copy of each project in `~/.cache/review-pr/repositories/`, and only fetches what is new into it. Each step takes its files
+from there, always for exactly the commit that GitHub names. It is tidied now and then, and made anew when it is damaged. You may delete
+that folder when nothing runs. For every step it says how many turns, tokens and seconds it took.
 
 The gate checks this too, because a copy from before this rule cannot. Every form names the version that made it, and only
 counts if that was the newest on `main` when it was posted. One that was running while `main` moved has 15 minutes more

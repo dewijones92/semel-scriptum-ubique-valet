@@ -1,7 +1,8 @@
 import { basename } from 'node:path';
 import { formSchema, policy } from '../lib/form.mjs';
+import { isTest } from './tests.mjs';
 
-const NOT_BUILT = /\.(?:md|txt|json|ya?ml|toml|properties|svg|xml|lock)$|(?:^|\/)(?:\w*Test|tests?|__tests__)\/|\.(?:test|spec)\.\w+$|Test\.\w+$/;
+const NOT_BUILT = /\.(?:md|txt|json|ya?ml|toml|properties|svg|xml|lock)$/;
 const SAYS_TWICE = /\btwice\b|\bbuilt again\b|\breus|duplicat|\bcop(?:y|ies|ied)\b|\bsecond (?:version|implementation)\b|\bsame job\b|\balready exists\b/i;
 const NEAR = 10;
 const { findings: listed } = formSchema.properties;
@@ -19,7 +20,8 @@ export function addedLines(diff) {
   let counts = false;
   let added = 0;
   for (const line of diff.split('\n')) {
-    if (line.startsWith('+++ ')) counts = !NOT_BUILT.test(nameIn(line) ?? '.md');
+    const path = line.startsWith('+++ ') ? nameIn(line) ?? '.md' : null;
+    if (path) counts = !NOT_BUILT.test(path) && !isTest(path);
     else if (counts && /^\+.*\S/.test(line)) added++;
   }
   return added;
