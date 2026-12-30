@@ -432,11 +432,10 @@ block a sound change), with the turns, tokens and seconds, and everything that w
 - 💸 **It never starts by itself**: not for a pull request, not in CI, and on no timer. Somebody runs it by hand. All ten cases once took 299 turns,
   4.3 million tokens in (77% of them from the cache), 75,000 out, and 17 minutes, one after the other
   ([the first run](exam/results.md)). That is about as much as three looks at a real pull request. Name the cases that a change is about, and only those run.
-- **Run it when `review/prompt.md`, `twice.md`, `evidence.md`, the model or the effort changes**, once with the old and once with the new, and
-  show both results in that pull request. When nothing changed since the last run in [`exam/results.md`](exam/results.md), that one is the old one.
-- **A model does not give the same answer twice.** One run of everything shows whether something broke. To say that a new text is
-  better or worse, run the cases that it is about 3 times with each text, and all others once. Do not
-  believe a difference of one.
+- **When `review/prompt.md`, `twice.md` or `evidence.md` changes, run the cases that the change is about**, with the old text and with the new, and
+  show both results in that pull request. Run all cases only when the model, the effort or most of a prompt changes. When nothing changed since the last run in [`exam/results.md`](exam/results.md), that one is the old one.
+- **A model does not give the same answer twice.** One run shows whether something broke. To say that a new text is
+  better or worse, run the cases that it is about 3 times with each text. Do not believe a difference of one.
 - **✅ caught is a program's guess** from the file and the words. Read what was found before you believe it, and make the words of a case narrower when they fit another fault.
 - A finding that is no part of the fault is not a false alarm in a change that has one: it may well be right. Read what was said.
 - The reviewer can open pages, so it could find the later repair of a public change. Nothing tells it that this is an exam. When an answer knows
