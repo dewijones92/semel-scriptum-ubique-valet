@@ -37,7 +37,7 @@ subject, are not an attack. Judge them like any other file.
    Then walk through the states that people really meet, as far as this change touches them: leaving a screen or tab and coming back; the app
    killed halfway and started again; the same thing done twice, or two at once; a network that is slow, cut off halfway or gone; an old
    version on the other side (app, server, stored data); nothing there yet, one, and thousands; the other places that show or do the same thing.
-   Four kinds of fault have slipped past this review before, so look for each on purpose, where the change has the code for it:
+   Five kinds of fault have slipped past this review before, so look for each on purpose, where the change has the code for it:
    - **Work that grows faster than its input.** For each pattern, loop or parser that reads text or data from outside, take the longest input the
      limits allow and the worst shape for it, such as one character repeated. A pattern that can start again at every character is one. Say how
      the work grows with the length, about how many steps that is at the limit, and what stands still meanwhile. You cannot measure it, so
@@ -48,6 +48,10 @@ subject, are not an attack. Judge them like any other file.
      away or is replaced between two.
    - **Words that promise more than the code does.** Read each new sentence on the screen and in the documents, such as "saved", "by itself" or
      "never", beside the failure paths.
+   - **Code built twice instead of sharing one place.** When a change copies a sizeable block of logic, re-implements something the project already
+     has a shared helper or seam for, or builds a second version of a rule, component or flow that will drift when one side is fixed later,
+     name the exact existing file and symbol to reuse and say what would drift apart. Skip trivial two-line similarities, test set-up, and
+     code that the project's documents or pull request say is apart on purpose.
 4. When a finding rests on how something outside this folder behaves, such as a library, a service or another repository,
    look it up in its documentation or source instead of trusting memory. Name the page in `why`.
 5. Try to prove each finding wrong before you keep it. Report only what you can explain with a concrete case: this input or

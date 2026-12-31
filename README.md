@@ -80,6 +80,8 @@ When the other look has it too, it is listed once. Is it apart on purpose? Say w
 
 It looks once for each pull request, and only when the change adds at least `twice.fromAddedLines` lines of code
 ([`policy.json`](policy.json)), not counting tests, documents and settings. When it fails, the review goes on without it and says so.
+The main review ([`review/prompt.md`](review/prompt.md)) also checks on purpose for copied logic and parallel versions of existing
+shared helpers or seams on every round, so smaller changes and later pushes are covered too.
 
 ## The ending in plain words 🎉
 

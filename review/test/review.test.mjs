@@ -158,6 +158,12 @@ describe('the prompts', () => {
     expect(promptFrom('prompt.md')).toContain('smallest screen the project supports');
     expect(promptFrom('evidence.md')).toContain('Text that runs out of its button or box');
   });
+
+  it('ask the main review to flag copied logic and parallel versions of existing seams', () => {
+    const prompt = promptFrom('prompt.md');
+    expect(prompt).toContain('Code built twice instead of sharing one place');
+    expect(prompt).toContain('name the exact existing file and symbol to reuse');
+  });
 });
 
 describe('the request for the next round', () => {
