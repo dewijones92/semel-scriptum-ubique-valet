@@ -35,14 +35,28 @@ export function tidied(form) {
   return Object.fromEntries(Object.entries(form).map(([name, value]) => [name, withoutEscapes(value)]));
 }
 
+const CATEGORY_LABELS = {
+  feature: '🆕 Feature',
+  fix: '🐛 Fix',
+  improvement: '⚡ Improvement',
+  internal: '🔧 Internal',
+};
+const IMPACT_LABELS = {
+  major: 'Major',
+  minor: 'Minor',
+};
+const labelFor = (labels, key) => (Object.hasOwn(labels, key) ? labels[key] : null);
+
 export function wordsBody({ form, commit, reviewer }, merged = false, readAt = null) {
-  const { title, what, before, now, why, when, noticeable, steps, tryThis } = form;
+  const { title, what, before, now, why, when, category, impact, noticeable, steps, tryThis } = form;
+  const tags = [labelFor(CATEGORY_LABELS, category), labelFor(IMPACT_LABELS, impact)].filter(Boolean);
   const where = noticeable
     ? [steps.map((step, index) => `${String(index + 1)}. ${plain(step)}`).join('\n'), `🧪 **Try this:** ${plain(tryThis)}`]
     : ['🙈 Nowhere. You will not notice this one: only those who build it do.'];
   const review = readAt ? `the review of ${short(readAt)}, since which only the base branch was merged in` : 'the review';
   return [
     `${WORDS_HEADING}${plain(title)}`,
+    ...(tags.length > 0 ? [`**${tags.join(' · ')}**`] : []),
     plain(what),
     `⏮️ **Before:** ${plain(before)}`,
     `✨ **Now:** ${plain(now)}`,

@@ -104,6 +104,9 @@ Changes come faster than a person can follow. So the last thing every pull reque
 - **Not good enough?** `review-pr 12 --explain` writes it again.
 - **Merged before this rule?** The same command writes one for a merged pull request. It tells the change as it was merged, against its base
   branch of that moment. It sets no status, and it is no review.
+- Each ending also classifies the change once with a `category` (`words.categories` in [`policy.json`](policy.json): `feature`, `fix`,
+  `improvement`, or `internal`) and an `impact` (`words.impacts`: `major` or `minor`), shown at the top of the comment so news lists can
+  filter by them.
 - When people will notice nothing, it says that in place of the steps.
 - Everybody can read it, so the usual web addresses, mail addresses, addresses of machines and numbers of findings are refused. After two
   refusals the command shows the text and the reason, and posts nothing. Run it again.
@@ -111,7 +114,8 @@ Changes come faster than a person can follow. So the last thing every pull reque
 - The bots in `exemptBots` need none.
 
 For programs: `plainWordsFrom(comments, number)` in [`lib/judge.mjs`](lib/judge.mjs) takes the comments that GitHub's REST API gives for a
-pull request, and returns the newest ending as fields, or `null` when there is none, as with one merged before this rule
+pull request, and returns the newest ending as fields (including `category` and `impact`, or `null` for each on endings written before
+those fields existed), or `null` when there is none, as with one merged before this rule
 for which nobody ran `--explain`.
 
 This rule came later than the others. On that day, a pull request that was ✅ already turns ❌ at its next push, comment or edit, until

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { decode, holdsForm, newJudgement, newRecord } from '../../lib/form.mjs';
+import { decode, holdsForm, newJudgement, newRecord, policy } from '../../lib/form.mjs';
 import { findingsFrom, roundsFrom } from '../../lib/judge.mjs';
 import { bodyFor, evidenceBody, mayReview, promptFrom, request, wrongClaims, wrongEarlier, wrongPlaces } from '../review.mjs';
 import { answerFrom, everythingBeside, familyFrom, formFrom } from '../reviewers.mjs';
@@ -163,6 +163,12 @@ describe('the prompts', () => {
     const prompt = promptFrom('prompt.md');
     expect(prompt).toContain('Code built twice instead of sharing one place');
     expect(prompt).toContain('name the exact existing file and symbol to reuse');
+  });
+
+  it('list every category and impact from the policy in the plain-words prompt', () => {
+    const prompt = promptFrom('plain-words.md');
+    for (const category of policy.words.categories) expect(prompt).toContain(`\`${category}\``);
+    for (const impact of policy.words.impacts) expect(prompt).toContain(`\`${impact}\``);
   });
 });
 

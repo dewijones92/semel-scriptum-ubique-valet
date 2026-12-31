@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WORDS_HEADING, encode, newWords, problems, wordsSchema } from '../../lib/form.mjs';
+import { WORDS_HEADING, decode, encode, newWords, policy, problems, wordsSchema } from '../../lib/form.mjs';
 import { answersFrom } from '../../lib/judge.mjs';
 import { tidied, wordsBody, wrongWords } from '../words.mjs';
 
@@ -13,6 +13,8 @@ const form = (over) => ({
   now: 'You can lock the picture.',
   why: 'Small hands touch everything.',
   when: 'With the next update.',
+  category: 'feature',
+  impact: 'major',
   noticeable: true,
   steps: ['Open a film.', 'Tap the padlock.'],
   tryThis: 'Tap the picture. Nothing happens.',
@@ -25,9 +27,26 @@ describe('the text in plain words', () => {
   it('has a line for each part, and the steps in order', () => {
     const body = shown();
     expect(body.startsWith(`${WORDS_HEADING}A lock for the player 🔒\n\n`)).toBe(true);
+    expect(body).toContain('**🆕 Feature · Major**');
     expect(body).toMatch(/⏮️ \*\*Before:\*\*[\s\S]*✨ \*\*Now:\*\*[\s\S]*💡 \*\*Why:\*\*[\s\S]*📅 \*\*When:\*\*[\s\S]*### 👉 Where to find it\n\n1\. Open a film\.\n2\. Tap the padlock\.\n\n🧪 \*\*Try this:\*\*/);
     expect(body).toContain('about aaaaaaa, after the review. It is not a review.');
     expect(wordsBody(newWords(pr, BY, form()), true)).toContain('about aaaaaaa, after it was merged. It is not a review.');
+  });
+
+  it('renders every category and impact, and omits the tag line on older endings without them', () => {
+    for (const [category, impact, badge] of [
+      ['feature', 'major', '**🆕 Feature · Major**'],
+      ['fix', 'minor', '**🐛 Fix · Minor**'],
+      ['improvement', 'major', '**⚡ Improvement · Major**'],
+      ['internal', 'minor', '**🔧 Internal · Minor**'],
+    ])
+      expect(shown({ category, impact })).toContain(badge);
+    for (const category of policy.words.categories) expect(shown({ category })).toContain('·');
+    for (const impact of policy.words.impacts) expect(shown({ impact })).toContain('·');
+    const { category: _category, impact: _impact, ...legacy } = form();
+    const oldBody = wordsBody(newWords(pr, BY, legacy));
+    expect(oldBody.startsWith(`${WORDS_HEADING}A lock for the player 🔒\n\nA button that keeps`)).toBe(true);
+    expect(oldBody).not.toContain('·');
   });
 
   it('says plainly that nobody will notice it', () => {
@@ -52,6 +71,21 @@ describe('the text in plain words', () => {
     expect(encode(newWords(pr, BY, form()), 'words')).toMatch(/^<!-- ai-plain-words-form:/);
     expect(problems(form({ steps: Array(9).fill('Tap it.') }), wordsSchema)).toHaveLength(1);
     expect(() => newWords(pr, BY, form({ noticeable: 'yes' }))).toThrow('noticeable');
+  });
+
+  it('requires valid category and impact on new forms, while still decoding older ones without them', () => {
+    expect(wordsSchema.properties.category.enum).toEqual(policy.words.categories);
+    expect(wordsSchema.properties.impact.enum).toEqual(policy.words.impacts);
+    const { category: _category, impact: _impact, ...legacy } = form();
+    expect(problems(legacy, wordsSchema)).toEqual(['form.category is missing', 'form.impact is missing']);
+    expect(problems(form({ category: 'chore' }), wordsSchema)).toEqual([expect.stringContaining('form.category is not one of')]);
+    expect(problems(form({ impact: 'huge' }), wordsSchema)).toEqual([expect.stringContaining('form.impact is not one of')]);
+    expect(() => newWords(pr, BY, form({ category: 'chore' }))).toThrow('category');
+    expect(() => newWords(pr, BY, form({ impact: 'huge' }))).toThrow('impact');
+    const fresh = newWords(pr, BY, form({ category: 'fix', impact: 'minor' }));
+    expect(decode(encode(fresh, 'words'), 'words').form).toMatchObject({ category: 'fix', impact: 'minor' });
+    const older = newWords(pr, BY, legacy);
+    expect(decode(encode(older, 'words'), 'words')).toEqual(older);
   });
 });
 
