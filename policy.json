@@ -22,6 +22,8 @@
   "words": {
     "effort": { "claude": "low" },
     "about": ".github/plain-words.md",
+    "categories": ["feature", "fix", "improvement", "internal"],
+    "impacts": ["major", "minor"],
     "maxCharacters": { "change": 40000, "request": 12000, "claims": 6000, "names": 12000, "about": 4000 }
   },
   "week": { "maxLines": 25, "maxBest": 3, "maxCharacters": 60000 },

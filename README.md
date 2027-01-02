@@ -80,6 +80,8 @@ When the other look has it too, it is listed once. Is it apart on purpose? Say w
 
 It looks once for each pull request, and only when the change adds at least `twice.fromAddedLines` lines of code
 ([`policy.json`](policy.json)), not counting tests, documents and settings. When it fails, the review goes on without it and says so.
+The main review ([`review/prompt.md`](review/prompt.md)) also checks on purpose for copied logic and parallel versions of existing
+shared helpers or seams on every round, so smaller changes and later pushes are covered too.
 
 ## The ending in plain words 🎉
 
@@ -102,6 +104,9 @@ Changes come faster than a person can follow. So the last thing every pull reque
 - **Not good enough?** `review-pr 12 --explain` writes it again.
 - **Merged before this rule?** The same command writes one for a merged pull request. It tells the change as it was merged, against its base
   branch of that moment. It sets no status, and it is no review.
+- Each ending also classifies the change once with a `category` (`words.categories` in [`policy.json`](policy.json): `feature`, `fix`,
+  `improvement`, or `internal`) and an `impact` (`words.impacts`: `major` or `minor`), shown at the top of the comment so news lists can
+  filter by them.
 - When people will notice nothing, it says that in place of the steps.
 - Everybody can read it, so the usual web addresses, mail addresses, addresses of machines and numbers of findings are refused. After two
   refusals the command shows the text and the reason, and posts nothing. Run it again.
@@ -109,7 +114,8 @@ Changes come faster than a person can follow. So the last thing every pull reque
 - The bots in `exemptBots` need none.
 
 For programs: `plainWordsFrom(comments, number)` in [`lib/judge.mjs`](lib/judge.mjs) takes the comments that GitHub's REST API gives for a
-pull request, and returns the newest ending as fields, or `null` when there is none, as with one merged before this rule
+pull request, and returns the newest ending as fields (including `category` and `impact`, or `null` for each on endings written before
+those fields existed), or `null` when there is none, as with one merged before this rule
 for which nobody ran `--explain`.
 
 This rule came later than the others. On that day, a pull request that was ✅ already turns ❌ at its next push, comment or edit, until

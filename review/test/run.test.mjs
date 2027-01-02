@@ -103,7 +103,7 @@ if (prompt.startsWith('# Tell people')) {
   const now = world.words?.shift() ?? {};
   if (now.meanwhile) Object.assign(world, now.meanwhile);
   writeFileSync(process.env.FAKE_WORLD, JSON.stringify(world));
-  const form = { title: 'A badge you can see', what: 'A small badge that shows on the player.', before: 'There was no badge.', now: 'There is a badge.', why: 'So that you know.', when: 'With the next update.', noticeable: true, steps: ['Open the player.'], tryThis: 'Look at the top left.', ...now.form };
+  const form = { title: 'A badge you can see', what: 'A small badge that shows on the player.', before: 'There was no badge.', now: 'There is a badge.', why: 'So that you know.', when: 'With the next update.', category: 'feature', impact: 'minor', noticeable: true, steps: ['Open the player.'], tryThis: 'Look at the top left.', ...now.form };
   console.log(JSON.stringify(now.fails ? { is_error: true, result: 'Out of usage' } : { is_error: false, structured_output: form }));
   process.exit(0);
 }
@@ -657,8 +657,8 @@ describe('the ending in plain words', () => {
     expect(askedForWords()[0].prompt).not.toMatch(/<material name="(?:claims|project)">/);
     expect(comments()).toHaveLength(1);
     const { body } = comments()[0];
-    expect(body).toMatch(/^## 🎉 In plain words: A badge you can see\n\n[\s\S]*⏮️ \*\*Before:\*\* There was no badge\.[\s\S]*1\. Open the player\.[\s\S]*🧪 \*\*Try this:\*\*/);
-    expect(plainWordsFrom(comments(), 7)).toMatchObject({ title: 'A badge you can see', noticeable: true, commit: world.pr.head.sha });
+    expect(body).toMatch(/^## 🎉 In plain words: A badge you can see\n\n\*\*🆕 Feature · Minor\*\*\n\n[\s\S]*⏮️ \*\*Before:\*\* There was no badge\.[\s\S]*1\. Open the player\.[\s\S]*🧪 \*\*Try this:\*\*/);
+    expect(plainWordsFrom(comments(), 7)).toMatchObject({ title: 'A badge you can see', category: 'feature', impact: 'minor', noticeable: true, commit: world.pr.head.sha });
     expect(reviews()).toHaveLength(1);
     expect(await reviewPr()).toContain('✅');
     expect(everyAsked()).toHaveLength(2);
@@ -773,6 +773,12 @@ describe('the ending in plain words', () => {
     await expect(reviewPr()).rejects.toThrow('the ending in plain words was not written');
     expect(said.join('\n')).toMatch(/This was refused, and is not posted:[\s\S]*Ask me@example\.org about it\.[\s\S]*Why:\n- form\.why has/);
     expect(comments()).toEqual([]);
+  }, 30_000);
+
+  it('refuses an unknown category or impact and asks once more', async () => {
+    save({ words: [{ form: { category: 'chore' } }] });
+    expect(await reviewPr()).toContain('✅');
+    expect(askedForWords()[1].prompt).toContain('form.category is not one of feature, fix, improvement, internal');
   }, 30_000);
 
   it('says so when it cannot be posted, and keeps the rest', async () => {

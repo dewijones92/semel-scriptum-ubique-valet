@@ -57,6 +57,14 @@ below, after these instructions. Answer at once, with the form.
 - `why`: why that is better, or what went wrong before. What was not tried yet, or does not work yet, is the last sentence here, in a few
   words, and in no other text.
 - `when`: only when people get it, as in step 4.
+- `category`: what kind of change this is, so a list of news can be filtered by it:
+  - `feature`: something new that people can do, see or use.
+  - `fix`: a repair for something that was broken, crashed or behaved wrongly.
+  - `improvement`: a change that makes something that already exists better, clearer, faster or easier to use.
+  - `internal`: work behind the scenes for those who build the project, such as tests, checks, tidying up, tools or notes.
+- `impact`: how big this change is for people who use the project:
+  - `major`: a headline change worth highlighting first — a notable new feature, a big improvement, or a fix for a serious or widespread fault.
+  - `minor`: a small tweak, narrow fix, polish, or routine behind-the-scenes work.
 - `noticeable`: true when somebody who uses the project can see, hear or do something that is different. False when only those who build it
   notice, as with tests, checks, tidying up or notes. Faster or safer, with nothing to see, is false too.
 - `steps`: how to get there, one tap or click in each, beginning at the first page. Empty when `noticeable` is false.
